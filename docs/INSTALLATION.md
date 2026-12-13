@@ -4,10 +4,13 @@ Die App läuft vollständig lokal: Aufnahmen und Ergebnisse verlassen den Rechne
 
 ### Mac
 
-**Voraussetzungen:** Mac mit Apple-Chip (M1 oder neuer; Apfel-Menü → „Über diesen Mac“ → „Chip: Apple M…“) und
-macOS 14 (Sonoma) oder neuer. Auf Macs mit Intel-Prozessor läuft diese Version nicht.
+**Voraussetzungen:** macOS 14 (Sonoma) oder neuer. Welche Datei passt, steht unter Apfel-Menü → „Über diesen Mac“:
 
-1. Unten unter **Assets** die Datei `ECG-Breathing-App-macOS-arm64.zip` herunterladen (rund 260 MB).
+- „Chip: Apple M…“ → `ECG-Breathing-App-macOS-arm64.zip`
+- „Prozessor: … Intel …“ → `ECG-Breathing-App-macOS-intel.zip` (Intel-Macs ab etwa 2018, die macOS 14 bekommen haben;
+  auf älteren Intel-Macs läuft die App nicht)
+
+1. Unten unter **Assets** die passende Datei herunterladen (rund 260 MB).
 2. Die ZIP-Datei doppelklicken. Es entsteht **ECG Breathing App**. Diese in den Ordner **Programme** ziehen.
 3. **Erster Start** (nur einmal nötig): Die App ist nicht über das kostenpflichtige Apple-Entwicklerprogramm signiert,
    deshalb blockiert macOS den ersten Start.

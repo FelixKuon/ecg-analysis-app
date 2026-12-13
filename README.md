@@ -257,7 +257,7 @@ Mit `--shots` zusaetzlich Bildschirmfotos aller Bereiche nach `shots/` (auch im 
 |---|---|---|
 | `tests.yml` | Push auf `main`, Pull Requests, Knopfdruck | `pytest` auf Ubuntu (offscreen, mit GUI-Rauchtests) |
 | `build-windows.yml` | Push auf `main`, PRs mit Aenderungen an `packaging/`/`pyproject.toml`/dem Workflow, Knopfdruck, Tag `v*` | Windows-Build, Selbsttest mit synthetischer Aufnahme, ZIP als Artefakt (30 Tage); bei Tag zusaetzlich am Release |
-| `build-macos.yml` | Knopfdruck (*Actions -> Build macOS -> Run workflow*), Tag `v*` | `.app` als ZIP (macos-15, Apple Silicon); bei Tag zusaetzlich am Release; Knopfdruck mit Eingabe `tag` (z.B. `v0.1.0`) baut diesen Tag nachtraeglich und haengt die ZIP an sein Release; macOS-Minuten zaehlen im privaten Repo zehnfach |
+| `build-macos.yml` | Knopfdruck (*Actions -> Build macOS -> Run workflow*), Tag `v*` | `.app` als ZIP fuer Apple-Chip (macos-15) und Intel (macos-15-intel); bei Tag zusaetzlich am Release; Knopfdruck mit Eingabe `tag` (z.B. `v0.1.0`) baut diesen Tag nachtraeglich und haengt die ZIP an sein Release; macOS-Minuten zaehlen im privaten Repo zehnfach |
 
 **Version veroeffentlichen (Download fuer andere).** Ein Tag `v*` auf einem Commit, der diese Workflows enthaelt (normal:
 `main`), baut beide Plattformen und haengt die ZIPs an ein GitHub-Release; Beschreibung des Releases ist
@@ -281,7 +281,7 @@ lehnt es ab. Auf einem anderen Mac blockiert macOS nach Download/Mail den ersten
 oder immer `xattr -dr com.apple.quarantine "ECG Breathing App.app"` (Schritt fuer Schritt in `docs/INSTALLATION.md`).
 Ohne Meldung geht es nur mit Developer-ID-Signatur und Notarisierung (99 USD/Jahr).
 
-**Grenzen:** nur die Architektur des Build-Rechners (macOS: Apple Silicon/arm64 laeuft nicht auf Intel-Macs; Windows: x64),
+**Grenzen:** je ZIP nur die Architektur des Build-Rechners (macOS: `arm64` fuer Apple-Chip, `intel` fuer Intel-Macs; Windows: x64),
 mindestens macOS 14 (PySide6 6.12, numpy und scipy kommen als macosx_14_0-Wheels), keine automatische Update-Funktion, keine Code-Signatur unter Windows.
 
 ## Entwicklung

@@ -1,5 +1,6 @@
 # macOS-Build (.app als ZIP) auf Knopfdruck und beim Veroeffentlichen einer Version (Tag v*), sonst nicht:
-# macOS-Minuten zaehlen nur in privaten Repos (zehnfach). macos-15 = Apple Silicon (arm64); laeuft nicht auf Intel-Macs.
+# macOS-Minuten zaehlen nur in privaten Repos (zehnfach). Zwei Builds: macos-15 = Apple-Chip (arm64), macos-15-intel =
+# Intel (x86_64; laut GitHub das letzte Intel-Image, Abschaltung angekuendigt fuer Herbst 2027). Beide brauchen macOS 14.
 # (macos-14 hat GitHub am 2026-11-02 abgeschaltet; Jobs darauf brechen sofort mit "not supported" ab.)
 # Version veroeffentlichen: git tag v0.1.0 && git push origin v0.1.0 -> Release mit ZIP und docs/INSTALLATION.md.
 # Nachtraeglich (z.B. Mac-Build fehlgeschlagen): Knopfdruck mit Eingabe "tag" = v0.1.0 baut den Quellstand dieses Tags
@@ -18,7 +19,15 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: intel
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: write                       # Release anlegen und ZIP anhaengen (nur bei Tag)
@@ -47,14 +56,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ECG-Breathing-App-macOS
+          name: ECG-Breathing-App-macOS-${{ matrix.arch }}
           path: dist/ECG-Breathing-App-macOS-*.zip
           if-no-files-found: warn
           retention-days: 30
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smoke-macos
+          name: smoke-macos-${{ matrix.arch }}
           path: |
             dist/smoke/smoke.json
             dist/smoke/window.png

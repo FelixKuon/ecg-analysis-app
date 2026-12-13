@@ -36,7 +36,10 @@ def run(cmd: list, **kw) -> None:
 
 
 def arch() -> str:
+    """Architektur im ZIP-Namen: macOS ``arm64`` (Apple-Chip) bzw. ``intel``, Windows ``x64``."""
     m = platform.machine().lower()
+    if sys.platform == "darwin" and m == "x86_64":
+        return "intel"
     return {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(m, m)
 
 
