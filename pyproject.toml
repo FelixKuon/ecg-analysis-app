@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ecg-breathing-app"
+version = "0.1.0"
+description = "Desktop-App fuer EKG/EDR/RSA-Analyse getakteter Atmung (Grundlage: vcgsuite)"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    # gepinnt; 0.4.0: Atemfrequenz-Modul, lineare Laufzeit. Seit 0.3.0 ohne Obergrenzen fuer numpy/pandas/scipy und
+    # meegkit nur ueber das Extra zapline (die App nutzt ZapLine standardmaessig)
+    "vcgsuite[viz,zapline]==0.4.0",
+]
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.6"]
+export = ["kaleido>=1"]          # PNG ueber Plotly; braucht Google Chrome. In der .app stattdessen Qt-WebEngine
+build = ["pyinstaller>=6.0", "pillow>=10"]   # Pillow: App-Symbol (PNG) -> .icns/.ico beim Bauen
+# R-Zacken-Erkennung fuer Einkanal-EKG (Visibility Graph, FastNVG/FastWHVG). GPLv3 -- nicht in den App-Builds
+# (siehe packaging/ecg_breathing_app.spec); ohne das Paket nutzt der Einkanal-Weg die QRS-Huellkurve.
+vg = ["vg-beat-detectors>=0.0.13"]
+dev = ["pytest>=7.4", "vg-beat-detectors>=0.0.13"]
+
+[project.scripts]
+ecg-breathing-app = "ecg_breathing_app.gui.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ecg_breathing_app = ["i18n/*.json", "assets/*.png"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+    "ignore:pyriemann.utils.mean is deprecated:DeprecationWarning",
+]

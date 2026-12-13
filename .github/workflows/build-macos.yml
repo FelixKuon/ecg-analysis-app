@@ -1,0 +1,72 @@
+# macOS-Build (.app als ZIP) auf Knopfdruck und beim Veroeffentlichen einer Version (Tag v*), sonst nicht:
+# macOS-Minuten zaehlen nur in privaten Repos (zehnfach). macos-15 = Apple Silicon (arm64); laeuft nicht auf Intel-Macs.
+# (macos-14 hat GitHub am 2026-11-02 abgeschaltet; Jobs darauf brechen sofort mit "not supported" ab.)
+# Version veroeffentlichen: git tag v0.1.0 && git push origin v0.1.0 -> Release mit ZIP und docs/INSTALLATION.md.
+# Nachtraeglich (z.B. Mac-Build fehlgeschlagen): Knopfdruck mit Eingabe "tag" = v0.1.0 baut den Quellstand dieses Tags
+# mit dem Workflow des gewaehlten Branches und haengt die ZIP an dessen Release.
+name: Build macOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Vorhandenen Tag (z.B. v0.1.0) bauen und an sein Release haengen; leer = gewaehlter Branch, nur Artefakt"
+        required: false
+        default: ""
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: write                       # Release anlegen und ZIP anhaengen (nur bei Tag)
+    env:
+      TAG: ${{ inputs.tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || '') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+      - name: Tag passt zur App-Version (nur bei Tag v*)
+        if: env.TAG != ''
+        shell: bash
+        run: |
+          V=$(python -c "import re, pathlib; print(re.search(r'__version__ = \"([^\"]+)\"', pathlib.Path('src/ecg_breathing_app/__init__.py').read_text()).group(1))")
+          test "v$V" = "$TAG" || { echo "Tag $TAG passt nicht zu __version__ $V"; exit 1; }
+      - name: Installieren
+        run: pip install -e ".[gui,build]"
+      - name: Synthetische Testaufnahme
+        run: python -c "import sys; sys.path.insert(0, 'tests'); from synth import write_easi_rot; write_easi_rot('synth_easi.txt', duration=180.0)"
+      - name: Bauen, reparieren, ad-hoc signieren, Selbsttest mit Bildschirmfotos
+        run: python packaging/build.py --smoke synth_easi.txt --smoke-out dist/smoke --shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ECG-Breathing-App-macOS
+          path: dist/ECG-Breathing-App-macOS-*.zip
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-macos
+          path: |
+            dist/smoke/smoke.json
+            dist/smoke/window.png
+            dist/smoke/shots/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: An Release anhaengen (nur bei Tag v*)
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag \
+            --title "ECG Breathing App $TAG" --notes-file docs/INSTALLATION.md || true
+          gh release upload "$TAG" dist/ECG-Breathing-App-macOS-*.zip --clobber
