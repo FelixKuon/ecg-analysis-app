@@ -89,8 +89,9 @@ class RateChoice:
 
 
 def _cancorr(X: np.ndarray, Y: np.ndarray) -> np.ndarray:
+    """Kanonische Korrelationen von ``X`` [Zeit x Signal] mit jedem ``Y`` des Stapels [Frequenz x Zeit x 2]."""
     qx, _ = np.linalg.qr(X - X.mean(0))
-    qy, _ = np.linalg.qr(Y - Y.mean(0))
+    qy, _ = np.linalg.qr(Y - Y.mean(axis=-2, keepdims=True))
     return np.linalg.svd(qx.T @ qy, compute_uv=False)
 
 
@@ -162,11 +163,8 @@ def cca_rate(df_rr: pd.DataFrame, window: tuple, es: EdrSettings, hr_bpm: Option
     t, M = s
     X = np.column_stack([_z(M[:, j]) for j in range(M.shape[1])])
     grid = cca_grid(es, hr_bpm)
-    rho = np.zeros((len(grid), 2))
-    for i, f in enumerate(grid / 60.0):
-        w = 2 * np.pi * f * t
-        r = _cancorr(X, np.column_stack([np.sin(w), np.cos(w)]))
-        rho[i, :len(r)] = r[:2]
+    w = 2 * np.pi * np.outer(grid / 60.0, t)
+    rho = _cancorr(X, np.stack([np.sin(w), np.cos(w)], axis=-1))[:, :2]
     score = rho[:, 0] ** 2 * (rho[:, 1] ** 2 + CCA_RHO2_FLOOR ** 2)      # erklaerte Varianz, wie Leistung beim Ridge
     if es.hr_adaptive and hr_bpm is not None and np.isfinite(hr_bpm):
         score = score * hr_weight(grid / 60.0, np.array([hr_bpm]), es)[:, 0]

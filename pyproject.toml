@@ -18,13 +18,15 @@ dependencies = [
 gui = ["PySide6>=6.6"]
 export = ["kaleido>=1"]          # PNG ueber Plotly; braucht Google Chrome. In der .app stattdessen Qt-WebEngine
 build = ["pyinstaller>=6.0", "pillow>=10"]   # Pillow: App-Symbol (PNG) -> .icns/.ico beim Bauen
+mcp = ["mcp>=2"]                 # MCP-Server (ecg-analysis mcp), siehe README „Ohne Oberflaeche“
 # R-Zacken-Erkennung fuer Einkanal-EKG (Visibility Graph, FastNVG/FastWHVG). GPLv3 -- nicht in den App-Builds
 # (siehe packaging/ecg_breathing_app.spec); ohne das Paket nutzt der Einkanal-Weg die QRS-Huellkurve.
 vg = ["vg-beat-detectors>=0.0.13"]
-dev = ["pytest>=7.4", "vg-beat-detectors>=0.0.13"]
+dev = ["pytest>=7.4", "mcp>=2", "vg-beat-detectors>=0.0.13"]
 
 [project.scripts]
 ecg-breathing-app = "ecg_breathing_app.gui.app:main"
+ecg-analysis = "ecg_breathing_app.headless.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -5,7 +5,9 @@ Desktop-App `ecg-breathing-app`. Spezifikation in `docs/SPEC.md` **zuerst lesen*
 - Eigenstaendiges Projekt; nutzt `vcgsuite[viz,zapline]==0.4.0` (PyPI; VCG auf dem Geometriesignal `Xg/Yg/Zg`, Grundlinie D,
   Laufzeit linear), die Bibliothek wird hier nicht veraendert.
   Eigene Logik gehoert nach `src/ecg_breathing_app/core/`.
-- Schichten strikt: `core`, `plots` und `themes` importieren **kein** Qt. Nur `gui` darf PySide6.
+- Schichten strikt: `core`, `plots`, `themes` und `headless` importieren **kein** Qt. Nur `gui` darf PySide6.
+- `headless/` (Kommandozeile, MCP-Server): kein Qt, rechnet nur ueber `core`; Antworten nie mit Dateinamen, Pfaden oder Rohsignal
+  (Tests in `tests/test_headless.py`), nichts auf stdout drucken.
 - Alle Oberflaechentexte ueber `i18n.tr("schluessel")`, nie Klartext im GUI-Code.
 - Venv: `.venv` (Python 3.10). Tests: `.venv/bin/python -m pytest` (GUI-Tests offscreen, `QT_QPA_PLATFORM=offscreen`).
 - Keine Messdaten ins Repo (personenbezogen). Tests nutzen `tests/synth.py`;

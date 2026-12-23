@@ -26,7 +26,7 @@ import pandas as pd
 import pywt
 from scipy.interpolate import interp1d
 from scipy.ndimage import median_filter
-from scipy.signal import butter, detrend, get_window, savgol_filter, sosfiltfilt, sosfreqz
+from scipy.signal import butter, get_window, savgol_filter, sosfiltfilt, sosfreqz
 
 from .settings import EDR_CHANNELS, EdrSettings
 
@@ -104,6 +104,21 @@ def check_filter_vs_rates(es: EdrSettings, rates_hz: Sequence[float], max_loss_d
 
 # ── Atemband nach der Herzfrequenz ────────────────────────────────────────
 
+def _window_medians(x: np.ndarray, lo: np.ndarray, hi: np.ndarray, min_n: int, chunk: int = 4096) -> np.ndarray:
+    """``np.median(x[lo:hi])`` je Fenster (alle gemeinsam sortiert); NaN bei weniger als ``min_n`` Werten."""
+    out = np.full(len(lo), np.nan)
+    rows = np.flatnonzero(hi - lo >= min_n)
+    for a in range(0, len(rows), chunk):
+        k = rows[a:a + chunk]
+        n = hi[k] - lo[k]
+        pos = np.arange(n.max())
+        w = np.where(pos < n[:, None], x[np.minimum(lo[k][:, None] + pos, len(x) - 1)], np.inf)
+        w.sort(axis=1)
+        r = np.arange(len(k))
+        out[k] = 0.5 * (w[r, (n - 1) // 2] + w[r, n // 2])
+    return out
+
+
 def heart_rate_track(df_rr: pd.DataFrame, t: np.ndarray, win_s: float = HR_TRACK_S) -> Optional[np.ndarray]:
     """Herzfrequenz [1/min] auf dem Raster ``t``: 60 / Median der RR im gleitenden Fenster ``win_s`` (robust gegen
     einzelne Artefakte). None ohne RR."""
@@ -118,7 +133,7 @@ def heart_rate_track(df_rr: pd.DataFrame, t: np.ndarray, win_s: float = HR_TRACK
     grid = np.arange(t[0], t[-1] + 1.0, 1.0)
     lo = np.searchsorted(tb, grid - win_s / 2)
     hi = np.searchsorted(tb, grid + win_s / 2)
-    med = np.array([np.median(rr[a:b]) if b - a >= 3 else np.nan for a, b in zip(lo, hi)])
+    med = _window_medians(rr, lo, hi, min_n=3)
     good = np.isfinite(med)
     if not good.any():
         return None
@@ -221,7 +236,8 @@ def compute_scalogram(edr: EdrSignal) -> Scalogram:
             rmax = max(rmax, min(fmax, need))
     freqs = np.linspace(es.cwt_fmin, fmax, es.cwt_nscales)
     scales = pywt.central_frequency(WAVELET) * edr.fs / freqs
-    coeffs, _ = pywt.cwt(edr.signal - edr.signal.mean(), scales, WAVELET, sampling_period=1.0 / edr.fs)
+    coeffs, _ = pywt.cwt(edr.signal - edr.signal.mean(), scales, WAVELET, sampling_period=1.0 / edr.fs,
+                        method="fft")            # gleich bis auf Rundung (1e-14), aber mehrfach schneller
     power = np.abs(coeffs) ** 2
     hr_band, seen = None, power
     if adaptive:                                  # Bild bleibt ungewichtet, nur der Ridge sieht das Atemband
@@ -252,6 +268,13 @@ def beat_series_uniform(df_rr: pd.DataFrame, col: str, fs: float = 4.0, margin: 
     return t, interp1d(t_b, y, kind="cubic")(t)
 
 
+def _detrend_rows(Y: np.ndarray) -> np.ndarray:
+    """Ausgleichsgerade je Zeile abziehen (gleichmaessiges Raster), wie ``scipy.signal.detrend(type="linear")``."""
+    x = np.arange(Y.shape[1]) - (Y.shape[1] - 1) / 2
+    Y = Y - Y.mean(axis=1, keepdims=True)
+    return Y - (Y @ x)[:, None] / (x @ x) * x
+
+
 def sliding_spectrum(t: np.ndarray, y: np.ndarray, win_s: float = 60.0, step_s: float = 1.0,
                      nfft: int = 2048):
     """Leistungsspektren im gleitenden Hann-Fenster (linear detrendet). -> (f, t_center, P[f, t])."""
@@ -261,11 +284,13 @@ def sliding_spectrum(t: np.ndarray, y: np.ndarray, win_s: float = 60.0, step_s: 
         raise EdrError(f"Aufnahme ({len(y) / fs:.0f} s) kuerzer als das Spektrumsfenster ({win_s:.0f} s).")
     w = get_window("hann", n)
     f = np.fft.rfftfreq(nfft, 1 / fs)
-    cols, tc = [], []
-    for i in range(0, len(y) - n, max(1, int(step_s * fs))):
-        cols.append(np.abs(np.fft.rfft(detrend(y[i:i + n], type="linear") * w, nfft)) ** 2)
-        tc.append(t[i] + win_s / 2)
-    return f, np.array(tc), np.array(cols).T
+    starts = np.arange(0, len(y) - n, max(1, int(step_s * fs)))
+    wins = np.lib.stride_tricks.sliding_window_view(y, n)[starts]
+    P = np.empty((len(f), len(starts)))
+    for a in range(0, len(starts), 512):          # blockweise: Speicher bei langen Aufnahmen
+        spec = np.fft.rfft(_detrend_rows(wins[a:a + 512]) * w, nfft, axis=1)
+        P[:, a:a + 512] = (spec.real ** 2 + spec.imag ** 2).T
+    return f, t[starts] + win_s / 2, P
 
 
 def spectrum_ridge(f: np.ndarray, P: np.ndarray, f_lo: float = 0.07, f_hi: float = 0.45,
@@ -314,16 +339,19 @@ def narrowband_amplitude(t_beats: np.ndarray, x: np.ndarray, f_of_t: Callable[[f
     """
     t_beats = np.asarray(t_beats, float); x = np.asarray(x, float)
     amp, noise = [], []
-    for tk in centers:
+    centers = np.asarray(centers, float)
+    for tk, fk in zip(centers, np.broadcast_to(np.asarray(f_of_t(centers), float), centers.shape)):   # f_of_t darf konstant sein
         m = np.abs(t_beats - tk) <= win_s / 2
         if m.sum() < min_beats:
             amp.append(np.nan); noise.append(np.nan); continue
         ti, xi = t_beats[m] - tk, x[m]
-        xi = xi - np.polyval(np.polyfit(ti, xi, 1), ti)
-        z = lambda f: abs(2.0 / len(ti) * np.sum(xi * np.exp(-2j * np.pi * f * ti)))
-        fk = float(f_of_t(tk))
-        amp.append(z(fk) * scale)
-        noise.append(np.median([z(fk + o) for o in _NOISE_OFFSETS if fk + o > 0.04]) * scale)
+        tc = ti - ti.mean()
+        xi = xi - xi.mean()
+        xi = xi - (tc @ xi) / (tc @ tc) * tc                      # linear detrendet
+        f = np.append(fk, (fk + _NOISE_OFFSETS)[fk + _NOISE_OFFSETS > 0.04])
+        z = np.abs(np.exp(-2j * np.pi * np.outer(f, ti)) @ xi) * (2.0 / len(ti)) * scale
+        amp.append(z[0])
+        noise.append(np.median(z[1:]))
     amp, noise = np.array(amp), np.array(noise)
     with np.errstate(divide="ignore", invalid="ignore"):
         snr = amp / noise

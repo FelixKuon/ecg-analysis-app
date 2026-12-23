@@ -335,6 +335,46 @@ src/ecg_breathing_app/
   themes/     Farbschemata: standard, klassisch, dunkel, farbenblind, druck + eigene JSON; ui.py: Design-Tokens + QSS
 ```
 
+## Ohne Oberflaeche: Kommandozeile und MCP-Server
+
+`ecg-analysis` rechnet dasselbe wie die App, ohne Qt (`src/ecg_breathing_app/headless/`):
+
+```bash
+ecg-analysis report aufnahmen/*.txt --vcg --jobs 4 > ergebnisse.jsonl
+```
+
+```bash
+ecg-analysis timeline aufnahme.txt --window-s 60 --step-s 30 > verlauf.csv
+```
+
+**MCP-Server** (KI-Assistenten wie Claude fragen Kennwerte ab): `pip install -e ".[mcp]"`, dann z. B. fuer Claude Code
+
+```bash
+claude mcp add ecg-analysis -- /pfad/zur/.venv/bin/ecg-analysis mcp --data /pfad/zu/aufnahmen
+```
+
+Werkzeuge: `list_recordings`, `recording_overview`, `breathing_rate`, `hrv_metrics`, `timeline`, `vcg_metrics`,
+`compare_to_protocol`; mit `--out ordner` auch `export_tables`. Die letzten vier Aufnahmen bleiben im Speicher.
+
+**Datenschutz:** Der Server laeuft lokal, seine Antworten gehen aber an das Sprachmodell, also in der Regel in die Cloud. Er liest
+nur den freigegebenen Ordner, gibt nur Kennwerte zurueck (nie das Signal oder die Schlagliste) und nennt Aufnahmen `aufnahme-01`
+usw.; die Zuordnung steht nur lokal auf stderr. Kennwerte bleiben Gesundheitsdaten: bei Studien- oder Patientendaten vorher
+klaeren, ob das erlaubt ist.
+
+## Laufzeit
+
+30 min EASI (2104 Schlaege), ein Durchlauf ueber Laden, Schlaege, VCG-Tabelle, Atmung und Kanalvergleich (Linux, 4 Kerne):
+
+| Stand | Schlaege | VCG-Tabelle | gesamt |
+|---|---|---|---|
+| App 0.1.0, vcgsuite 0.4.0 | 44,8 s | 52,7 s | 100 s |
+| diese App, vcgsuite 0.4.0 | 46,7 s | 46,2 s | 96 s |
+| diese App, vcgsuite-Branch `tempo` (0.5.0) | 0,7 s | 10,2 s | 12,8 s |
+| dazu Rust-Kern `vcgcore` | 0,4 s | 0,6 s | 3,0 s |
+
+Neues Analysefenster: rund 400 ms -> 25 ms (EDR und Scalogramm bleiben gespeichert, `session.edr_and_scalogram`). Die Zahlen sind
+gleich: umgeschriebene Schleifen bis auf Rundung (1e-13), Rust-Kern gegen Python 1e-11 (relativ zum groessten Wert der Spalte).
+
 ## Bekannte Fallen
 
 - **Staerkste RR-Schwingung ist nicht immer Atmung.** Bei hoher Herzfrequenz ist die RSA schwach; dann praegen

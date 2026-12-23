@@ -142,7 +142,7 @@ def inspect_file(path, fs: int = 250) -> FileInfo:
             # eine einzelne Spalte ohne Trennzeichen nur, wenn sie ECG/EKG heisst
             sep = "," if _base(header) in ECG_NAMES and not any(s in header for s in ";,\t") else _sniff_sep(header)
             columns = tuple(c.strip() for c in header.split(sep))
-            n = sum(1 for line in fh if line.strip())
+            n = sum(map(bool, map(str.strip, fh)))               # nicht leere Zeilen
     except UnicodeDecodeError as e:
         raise RecordingError(f"Datei ist keine Textdatei ({e.reason}).") from e
     mode = detect_format(columns)

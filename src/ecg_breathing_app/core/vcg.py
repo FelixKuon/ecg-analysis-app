@@ -42,16 +42,11 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 from vcgsuite.annotation import add_global_boundaries
-from vcgsuite.features.loop import compute_vcg_dir_features, compute_vcg_morph_features, geometry_frame
-from vcgsuite.features.loop.baseline import baseline_d
-from vcgsuite.features.loop.merge import merge_loop_features
-from vcgsuite.features.loop.p_wave import compute_p_wave_features
-from vcgsuite.features.loop.qrs_complex import compute_qrs_features
-from vcgsuite.features.loop.t_wave import build_vagus_features, compute_t_wave_features
+from vcgsuite.features import loop as _loop
+from vcgsuite.features.loop import baseline as _bl
+from vcgsuite.features.loop import geometry_frame
 
 from .pipeline import AnalysisResult
-
-_trapz = getattr(np, "trapezoid", None) or np.trapz      # np.trapz ist ab numpy 2.0 veraltet, ab 2.4 entfernt
 
 
 @dataclass(frozen=True)
@@ -94,7 +89,6 @@ GROUPS = ("p", "qrs", "t", "angles", "intervals")
 DEFAULT_PLOT = ("QRS_area", "T_area", "theta_QT_peak")
 # Grundlinie D (vcgsuite 0.2.0, ``features/loop/baseline.py``) je Schlag auf dem Geometriesignal; fehlt sie (erster Schlag,
 # fehlendes T-Ende des vorigen Schlags), wird der Median der Nachbarschlaege eingesetzt.
-BASELINE_PAD_S = (0.40, 0.10)  # Signalausschnitt je Schlag fuer die Suche: [min(T_off vorher, Q_on - 0,4 s) - 0,1 s, Q_on + 0,1 s]
 FILL_S = 30.0               # fehlende Grundlinie: Median der Grundlinien der Nachbarschlaege in +-30 s
 FILL_MIN = 3                # ... wenn es dort mindestens so viele gibt, sonst kein Wert
 GEO_COLS = ("Xg", "Yg", "Zg")
@@ -107,32 +101,85 @@ def geo_xyz(d: pd.DataFrame):
     return d["Time"].to_numpy(float), d[cols].to_numpy(float)
 
 
+def _segments(t: np.ndarray, a: np.ndarray, b: np.ndarray, min_n: int):
+    """Abtastbereiche ``[i, j)`` mit ``a <= t <= b`` je Schlag; ``i = j = 0``, wenn eine Grenze fehlt, ``b <= a`` ist oder
+    weniger als ``min_n`` Punkte darin liegen."""
+    ok = np.isfinite(a) & np.isfinite(b)
+    ok &= np.where(ok, b, 0.0) > np.where(ok, a, 0.0)
+    i = np.searchsorted(t, np.where(ok, a, t[0]))
+    j = np.searchsorted(t, np.where(ok, b, t[0]), side="right")
+    ok &= j - i >= min_n
+    return np.where(ok, i, 0), np.where(ok, j, 0)
+
+
+def _area_vectors(t: np.ndarray, V: np.ndarray, i: np.ndarray, j: np.ndarray, base: np.ndarray) -> np.ndarray:
+    """∫(V − Grundlinie) dt (Trapezregel) je Schlag ueber ``[i, j)``; NaN-Zeile fuer leere Bereiche."""
+    out = np.full((len(i), 3), np.nan)
+    k = np.flatnonzero(j > i)
+    if len(k):
+        trap = np.vstack([0.5 * (V[1:] + V[:-1]) * np.diff(t)[:, None], np.zeros((1, 3))])
+        edges = np.column_stack([i[k], j[k] - 1]).ravel()             # Summen [i, j-1), dazwischen Luecken (verworfen)
+        sums = np.add.reduceat(trap, edges, axis=0)[::2]
+        out[k] = sums - base[k] * (t[j[k] - 1] - t[i[k]])[:, None]
+    return out
+
+
+def _norm(v: np.ndarray) -> np.ndarray:
+    return np.sqrt((v * v).sum(axis=-1))
+
+
+def _angles(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Winkel [°] zwischen den Zeilen von ``a`` und ``b``; NaN bei fehlendem oder Nullvektor."""
+    n = _norm(a) * _norm(b)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        c = np.where(n > 0, (a * b).sum(axis=1) / n, np.nan)
+    return np.degrees(np.arccos(np.clip(c, -1, 1)))
+
+
+def _peak_vectors(V: np.ndarray, i: np.ndarray, j: np.ndarray, base: np.ndarray, chunk: int = 4096) -> np.ndarray:
+    """Vektor mit dem groessten Betrag |V − Grundlinie| je Schlag in ``[i, j)`` (der erste bei Gleichstand)."""
+    out = np.full((len(i), 3), np.nan)
+    rows = np.flatnonzero(j > i)
+    for a in range(0, len(rows), chunk):                              # lange Aufnahmen: Speicher begrenzen
+        k = rows[a:a + chunk]
+        n = j[k] - i[k]
+        pos = np.arange(n.max())
+        idx = np.minimum(i[k][:, None] + pos, len(V) - 1)
+        rel = V[idx] - base[k][:, None, :]
+        mag = np.where(pos < n[:, None], _norm(rel), -np.inf)
+        out[k] = rel[np.arange(len(k)), mag.argmax(axis=1)]
+    return out
+
+
+def _marks(ann: pd.DataFrame, name: str) -> np.ndarray:
+    return ann[name].to_numpy(float) if name in ann else np.full(len(ann), np.nan)
+
+
+def _bases(res: AnalysisResult) -> tuple:
+    """(Grundlinie n x 3, src) je Zeile von ``df_annotations``; NaN ohne Grundlinie."""
+    bl = beat_baselines(res).loc[res.df_annotations["beat_id"].to_numpy()]
+    return bl[["bx", "by", "bz"]].to_numpy(float), bl["src"].to_numpy()
+
+
 def _vg_norm(res: AnalysisResult) -> pd.Series:
     """‖∫(QRS − b) + ∫(T − b)‖ je Schlag (Vektorsumme der Flaechenvektoren ab Grundlinie D, Geometriesignal), a.u.·s;
     NaN ohne Grundlinie."""
-    d, ann = res.df_analysis, res.df_annotations
-    bl = beat_baselines(res)
-    t, xyz = geo_xyz(d)
+    ann = res.df_annotations
+    t, V = geo_xyz(res.df_analysis)
+    base, _ = _bases(res)
+    q = _area_vectors(t, V, *_segments(t, _marks(ann, "t_Q_on"), _marks(ann, "t_S_off"), 3), base)
+    tt = _area_vectors(t, V, *_segments(t, _marks(ann, "t_T_on"), _marks(ann, "t_T_off"), 3), base)
+    return pd.Series(_norm(q + tt), index=ann["beat_id"].to_numpy())
 
-    def area_vec(a, b, base):
-        if not (np.isfinite(a) and np.isfinite(b)) or b <= a:
-            return None
-        i, j = np.searchsorted(t, a), np.searchsorted(t, b, side="right")
-        if j - i < 3:
-            return None
-        return np.array([_trapz(xyz[i:j, k] - base[k], t[i:j]) for k in range(3)])
 
-    out = []
-    for _, r in ann.iterrows():
-        b = bl.loc[int(r["beat_id"])]
-        if b["src"] < 0:
-            out.append(np.nan)
-            continue
-        base = b[["bx", "by", "bz"]].to_numpy(float)
-        q = area_vec(r.get("t_Q_on", np.nan), r.get("t_S_off", np.nan), base)
-        tt = area_vec(r.get("t_T_on", np.nan), r.get("t_T_off", np.nan), base)
-        out.append(float(np.linalg.norm(q + tt)) if q is not None and tt is not None else np.nan)
-    return pd.Series(out, index=ann["beat_id"].to_numpy())
+def _baseline_windows(d: pd.DataFrame, t: np.ndarray, V: np.ndarray, q_on: np.ndarray, prev_off: np.ndarray) -> list:
+    """Fenster (Start, Ende, Art) der Grundlinie D je Schlag oder None. Ab vcgsuite 0.5 alle Schlaege auf einmal
+    (``baseline_d_windows``), davor Schlag fuer Schlag (dieselben Fenster, langsamer)."""
+    kin = [c for c in d.columns if c not in ("Time", "X", "Y", "Z", *GEO_COLS)]
+    sig = d[["Time", *kin]].assign(X=V[:, 0], Y=V[:, 1], Z=V[:, 2])
+    if hasattr(_bl, "baseline_d_windows"):
+        return _bl.baseline_d_windows(sig, q_on, prev_off)
+    return [_bl.baseline_d_window(sig, a, b) for a, b in zip(q_on, prev_off)]
 
 
 def beat_baselines(res: AnalysisResult) -> pd.DataFrame:
@@ -140,9 +187,7 @@ def beat_baselines(res: AnalysisResult) -> pd.DataFrame:
     (0 = eigenes D-Fenster, 1 = aus Nachbarschlaegen aufgefuellt, -1 = keine Grundlinie, Werte NaN) und ``kind``
     (2 = flachstes Fenster, 1 = Rueckfall 40..75 ms nach dem vorigen T-Ende, NaN). Index = ``beat_id``.
 
-    Gesucht wird je Schlag nur in einem Ausschnitt um [vorheriges T-Ende, Q_on] (``BASELINE_PAD_S``) -- gleiches
-    Ergebnis wie auf dem ganzen Signal (die Suche und ihre Merkmale sind fensterlokal), aber linear statt quadratisch in
-    der Aufnahmedauer. Das Ergebnis wird am Analyseergebnis zwischengespeichert (die 3D-Ansicht fragt bei jedem Zeichnen)."""
+    Die Fenster sucht vcgsuite fuer alle Schlaege gemeinsam (``_baseline_windows``). Das Ergebnis wird am Analyseergebnis zwischengespeichert (die 3D-Ansicht fragt bei jedem Zeichnen)."""
     ann = res.df_annotations.sort_values("beat_id").reset_index(drop=True)
     key = (id(res.df_analysis), id(res.df_annotations), len(ann))
     hit = getattr(res, "_vcg_baselines", None)
@@ -152,19 +197,11 @@ def beat_baselines(res: AnalysisResult) -> pd.DataFrame:
     t, V = geo_xyz(d)
     n = len(ann)
     own, kind = np.full((n, 3), np.nan), np.full(n, np.nan)
-    q_on = ann["t_Q_on"].to_numpy(float) if "t_Q_on" in ann else np.full(n, np.nan)
-    prev_off = ann["t_T_off"].shift(1).to_numpy(float) if "t_T_off" in ann else np.full(n, np.nan)
-    for i in range(n):
-        if not (np.isfinite(q_on[i]) and np.isfinite(prev_off[i]) and prev_off[i] < q_on[i]):
-            continue
-        a = min(prev_off[i], q_on[i] - BASELINE_PAD_S[0]) - BASELINE_PAD_S[1]
-        i0, i1 = np.searchsorted(t, a), np.searchsorted(t, q_on[i] + BASELINE_PAD_S[1], side="right")
-        if i1 - i0 < 8:
-            continue
-        sig = pd.DataFrame({"Time": t[i0:i1], "X": V[i0:i1, 0], "Y": V[i0:i1, 1], "Z": V[i0:i1, 2]})
-        b, k = baseline_d(sig, float(q_on[i]), float(prev_off[i]), df_kin=d.iloc[i0:i1])
-        if b is not None:
-            own[i], kind[i] = b, k
+    q_on = _marks(ann, "t_Q_on")
+    prev_off = np.r_[np.nan, _marks(ann, "t_T_off")[:-1]][:n]
+    for i, w in enumerate(_baseline_windows(d, t, V, q_on, prev_off)):
+        if w is not None:
+            own[i], kind[i] = V[np.searchsorted(t, w[0]):np.searchsorted(t, w[1])].mean(axis=0), w[2]
     tr = ann["t_R_peak+"].to_numpy(float)
     out, src = own.copy(), np.where(np.isfinite(own[:, 0]), 0, -1)
     valid = np.flatnonzero(src == 0)
@@ -183,17 +220,6 @@ def beat_baselines(res: AnalysisResult) -> pd.DataFrame:
     return df
 
 
-def _angle(a, b) -> float:
-    na, nb = np.linalg.norm(a), np.linalg.norm(b)
-    if na == 0 or nb == 0:
-        return np.nan
-    return float(np.degrees(np.arccos(np.clip(np.dot(a, b) / (na * nb), -1, 1))))
-
-
-VECTOR_COLS = ["baseline_src", "P_peak_amp", "QRS_peak_amp", "T_peak_amp", "theta_QT_peak", "theta_P_QRS_peak",
-               "theta_P_T_peak", "theta_QT_bc", "QRS_mean_peak_dev"]
-
-
 def vector_features(res: AnalysisResult) -> pd.DataFrame:
     """Spitzen- und mittlere Vektoren von P, QRS und T auf dem Geometriesignal, bezogen auf die Grundlinie D
     (``beat_baselines``).
@@ -210,51 +236,20 @@ def vector_features(res: AnalysisResult) -> pd.DataFrame:
       Grundlinie). Mit eigenem D-Fenster identisch mit ``theta_QT_D`` von vcgsuite.
     * ``QRS_mean_peak_dev``: Winkel zwischen mittlerem und Spitzenvektor des QRS (Kruemmung der Schleife).
     """
-    d, ann = res.df_analysis, res.df_annotations
-    t, V = geo_xyz(d)
-    bl = beat_baselines(res)
-
-    def seg(a, b):
-        if not (np.isfinite(a) and np.isfinite(b)) or b <= a:
-            return None, None
-        i, j = np.searchsorted(t, a), np.searchsorted(t, b, side="right")
-        return (V[i:j], t[i:j]) if j - i >= 4 else (None, None)
-
-    rows = []
-    for _, r in ann.iterrows():
-        rec = {"beat_id": int(r["beat_id"])}
-        b_row = bl.loc[rec["beat_id"]]
-        rec["baseline_src"] = float(b_row["src"]) if b_row["src"] >= 0 else np.nan
-        if b_row["src"] < 0:                                   # keine Grundlinie -> keine grundlinienbezogenen Werte
-            rows.append(rec)
-            continue
-        base = b_row[["bx", "by", "bz"]].to_numpy(float)
-        waves = {"P": seg(r.get("t_P_on", np.nan), r.get("t_P_off", np.nan)),
-                 "QRS": seg(r.get("t_Q_on", np.nan), r.get("t_S_off", np.nan)),
-                 "T": seg(r.get("t_T_on", np.nan), r.get("t_T_off", np.nan))}
-        peak, mean = {}, {}
-        for name, (s_, ts) in waves.items():
-            if s_ is None:
-                continue
-            rel = s_ - base
-            peak[name] = rel[np.argmax(np.linalg.norm(rel, axis=1))]
-            mean[name] = np.array([_trapz(rel[:, k], ts) for k in range(3)])
-            rec[f"{name}_peak_amp"] = float(np.linalg.norm(peak[name]))
-        ang = lambda vec, a, b: _angle(vec[a], vec[b]) if a in vec and b in vec else np.nan
-        rec["theta_QT_peak"] = ang(peak, "QRS", "T")
-        rec["theta_P_QRS_peak"] = ang(peak, "P", "QRS")
-        rec["theta_P_T_peak"] = ang(peak, "P", "T")
-        rec["theta_QT_bc"] = ang(mean, "QRS", "T")
-        if "QRS" in peak:
-            rec["QRS_mean_peak_dev"] = _angle(mean["QRS"], peak["QRS"])
-        else:
-            rec["QRS_mean_peak_dev"] = np.nan
-        rows.append(rec)
-    out = pd.DataFrame(rows)
-    for c in VECTOR_COLS:                                      # auch ohne jede Grundlinie vollstaendig
-        if c not in out.columns:
-            out[c] = np.nan
-    return out
+    ann = res.df_annotations
+    t, V = geo_xyz(res.df_analysis)
+    base, src = _bases(res)
+    peak, mean = {}, {}
+    for name, (on, off) in {"P": ("t_P_on", "t_P_off"), "QRS": ("t_Q_on", "t_S_off"), "T": ("t_T_on", "t_T_off")}.items():
+        i, j = _segments(t, _marks(ann, on), _marks(ann, off), 4)
+        i, j = np.where(src >= 0, i, 0), np.where(src >= 0, j, 0)      # keine Grundlinie -> keine Werte
+        peak[name], mean[name] = _peak_vectors(V, i, j, base), _area_vectors(t, V, i, j, base)
+    return pd.DataFrame({
+        "beat_id": ann["beat_id"].to_numpy(int), "baseline_src": np.where(src >= 0, src, np.nan).astype(float),
+        "P_peak_amp": _norm(peak["P"]), "QRS_peak_amp": _norm(peak["QRS"]), "T_peak_amp": _norm(peak["T"]),
+        "theta_QT_peak": _angles(peak["QRS"], peak["T"]), "theta_P_QRS_peak": _angles(peak["P"], peak["QRS"]),
+        "theta_P_T_peak": _angles(peak["P"], peak["T"]), "theta_QT_bc": _angles(mean["QRS"], mean["T"]),
+        "QRS_mean_peak_dev": _angles(mean["QRS"], peak["QRS"])})
 
 
 GLOBAL_TIMES = ("t_Q_on_q3", "t_S_off_q3", "t_T_off_t3", "t_P_on_m3", "t_P_peak_m3", "t_P_off_m3")
@@ -269,6 +264,24 @@ def global_intervals(ann: pd.DataFrame) -> pd.DataFrame:
                          "P_dur_m3": (g["t_P_off_m3"] - g["t_P_on_m3"]) * 1000}, index=ann.index)
 
 
+def _loop_features(geo: pd.DataFrame, ann: pd.DataFrame, dr: pd.DataFrame) -> pd.DataFrame:
+    """Alle Schleifenmerkmale von vcgsuite, eine Zeile je Schlag. Ab vcgsuite 0.5 in einem Aufruf (``loop_table``, mit
+    installiertem Rust-Kern ``vcgcore`` rund 50-mal schneller, gleiche Werte), davor aus den Einzelfunktionen."""
+    if hasattr(_loop, "loop_table"):
+        return _loop.loop_table(geo, ann, dr)
+    df_p = _loop.compute_p_wave_features(geo, ann, dr)
+    vag = _loop.build_vagus_features(geo, ann)
+    df_qrs = _loop.compute_qrs_features(geo, ann, vag, df_p, dr)
+    df_t = _loop.compute_t_wave_features(geo, ann, dr, df_p, df_vagus=vag)
+    full = _loop.merge_loop_features(df_p, df_qrs, df_t, dr).sort_values("beat_id").reset_index(drop=True)
+    v = vag.drop_duplicates("beat_id").set_index("beat_id")
+    for c in ("QT_ms", "theta_QT_D"):
+        full[c] = full["beat_id"].map(v[c]) if c in v else np.nan
+    more = [f(geo, ann).drop_duplicates("beat_id").set_index("beat_id")
+            for f in (_loop.compute_vcg_morph_features, _loop.compute_vcg_dir_features)]
+    return pd.concat([full, *(m.reindex(full["beat_id"].to_numpy()).reset_index(drop=True) for m in more)], axis=1)
+
+
 def compute_vcg_table(res: AnalysisResult) -> pd.DataFrame:
     """Eine Zeile je Schlag mit ``beat_id``, ``t_R_peak``, allen ``PARAMS``-Spalten (fehlende = NaN) und
     ``baseline_src``; danach fuer den Export ``theta_QT_D``/``baseline_kind``, die globalen Wellengrenzen und alle
@@ -276,17 +289,8 @@ def compute_vcg_table(res: AnalysisResult) -> pd.DataFrame:
 
     Merkmale rechnen auf dem Geometriesignal (``geometry_frame``), die Wellengrenzen kommen aus der Annotation."""
     d, ann, dr = res.df_analysis, res.df_annotations, res.df_r
-    geo = geometry_frame(d)
-    df_p = compute_p_wave_features(geo, ann, dr)
-    vag = build_vagus_features(geo, ann)
-    df_qrs = compute_qrs_features(geo, ann, vag, df_p, dr)
-    df_t = compute_t_wave_features(geo, ann, dr, df_p, df_vagus=vag)
-    full = merge_loop_features(df_p, df_qrs, df_t, dr)
-    full = full.sort_values("beat_id").reset_index(drop=True)
+    full = _loop_features(geometry_frame(d), ann, dr)
     by_id = lambda frame: frame.drop_duplicates("beat_id").set_index("beat_id")
-    v = by_id(vag)
-    for c in ("QT_ms", "theta_QT_D"):
-        full[c] = full["beat_id"].map(v[c]) if c in v else np.nan
     full["VG_norm"] = full["beat_id"].map(_vg_norm(res))
     vf = vector_features(res).set_index("beat_id")
     for c in vf.columns:
@@ -296,12 +300,8 @@ def compute_vcg_table(res: AnalysisResult) -> pd.DataFrame:
     full["baseline_kind"] = full["beat_id"].map(beat_baselines(res)["kind"])
     gb = add_global_boundaries(ann, d)                          # Standard: Geometriesignal Xg/Yg/Zg
     gb = pd.concat([gb[["beat_id"]], gb[[c for c in GLOBAL_TIMES if c in gb]], global_intervals(gb)], axis=1)
-    parts, seen = [], set(full.columns)
-    vm, vd = compute_vcg_morph_features(geo, ann), compute_vcg_dir_features(geo, ann)
-    for frame in (by_id(gb), by_id(vm), by_id(vd)):
-        cols = [c for c in frame.columns if c not in seen]
-        seen.update(cols)
-        parts.append(frame[cols].reindex(full["beat_id"].to_numpy()).reset_index(drop=True))
+    parts = [by_id(gb).reindex(full["beat_id"].to_numpy()).reset_index(drop=True)]
+    seen = {*full.columns, *parts[0].columns}
     missing = [p.key for p in PARAMS if p.key not in seen]
     parts.append(pd.DataFrame(np.nan, index=full.index, columns=missing))
     full = pd.concat([full, *parts], axis=1)                    # auf einmal anhaengen (sonst ~200 Einzelspalten)

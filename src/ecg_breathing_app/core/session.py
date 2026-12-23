@@ -5,7 +5,8 @@ Die GUI ruft nur diese Funktionen auf; so bleibt alles testbar und spaeter per S
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import json
+from dataclasses import asdict, dataclass, field, replace
 from typing import Optional
 
 import numpy as np
@@ -80,11 +81,24 @@ def rate_for_window(df_rr, edr: EdrSignal, scalo: Scalogram, window: tuple, rota
     return choose_rate(es.rate_source, None if f_ridge is None else f_ridge * 60, cca, es.manual_rpm, hr, es)
 
 
+def edr_and_scalogram(res: AnalysisResult, es: EdrSettings) -> tuple:
+    """(EDR-Signal, Scalogramm) der ganzen Aufnahme. Beide haengen nicht vom Analysefenster ab und bleiben am Ergebnis
+    gespeichert, bis sich EDR-Einstellungen oder Schlagdaten (Artefaktkorrektur) aendern: Fenster verschieben rechnet sie
+    nicht neu."""
+    cols = [c for c in dict.fromkeys(("Time", "RR_interval", es.channel)) if c in res.df_rr.columns]
+    key = (json.dumps(asdict(es), sort_keys=True, default=str), hash(res.df_rr[cols].to_numpy(float).tobytes()))
+    hit = getattr(res, "_edr_cache", None)
+    if hit is None or hit[0] != key:
+        edr = build_edr(res.df_rr, replace(es))               # Kopie: spaetere Aenderungen an ``es`` treffen den Cache nicht
+        hit = (key, edr, compute_scalogram(edr))
+        res._edr_cache = hit
+    return hit[1], hit[2]
+
+
 def compute_derived(res: AnalysisResult, es: EdrSettings, window: tuple,
                     protocol: Optional[Protocol] = None) -> Derived:
     t0, t1 = clamp_window(res, *window)
-    edr = build_edr(res.df_rr, es)
-    scalo = compute_scalogram(edr)
+    edr, scalo = edr_and_scalogram(res, es)
     wrap = window_theta_wraps(res, (t0, t1))
     rate = rate_for_window(res.df_rr, edr, scalo, (t0, t1), rotation=not wrap)
     summary = window_summary(res.df_rr, scalo, t0, t1, f_resp=rate.f_resp, from_ridge=False)

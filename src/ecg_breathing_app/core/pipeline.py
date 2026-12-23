@@ -12,6 +12,7 @@ Aendert sich nur eine spaetere Einstellung, laufen nur die Stufen ab dieser Eins
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Optional
@@ -125,6 +126,19 @@ def _run_beats(sig: SignalResult, detector_1ch: str = "envelope") -> BeatResult:
     df_r = vcg.compute_beat_rotation(ann, df)
     df_rr = vcg.build_rr_dataframe(df_r)
     return BeatResult(df_analysis=df, df_annotations=ann, df_r=df_r, df_rr_raw=df_rr)
+
+
+def warm_up() -> threading.Thread:
+    """ZapLine (meegkit) laedt beim ersten Import scikit-learn und matplotlib nach (~1 s). Im Hintergrund vorab laden, damit die
+    erste Datei nicht darauf wartet."""
+    def load():
+        try:
+            from meegkit import dss  # noqa: F401
+        except Exception:                            # fehlt es, meldet sich load_and_process mit einer klaren Meldung
+            pass
+    t = threading.Thread(target=load, name="warm-up", daemon=True)
+    t.start()
+    return t
 
 
 class Analysis:

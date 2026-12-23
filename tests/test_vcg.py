@@ -1,3 +1,4 @@
+import importlib.util
 import os
 from pathlib import Path
 
@@ -338,6 +339,7 @@ def test_filled_baseline_far_from_neighbors_is_not_invented(res):
     assert (near.src.isin([0, 1])).any()
 
 
+CORE = importlib.util.find_spec("vcgcore") is not None         # optionaler Rust-Kern von vcgsuite
 # Fenster genau auf einer halben Abtastung bei 250 Hz: vcgsuite rundet round(ms / dt) mit dt = median(diff(Time)); bis
 # App 0.1.x (Rechnung in Bloecken) konnten diese Spalten vom Bibliotheksaufruf abweichen, seit vcgsuite 0.4.0 nicht mehr.
 HALF_SAMPLE_COLS_250 = {"VM_init30_mag": 30, "VD_term10_mag": 10, "VD_term10_ang_qpk": 10, "VD_term30_mag": 30,
@@ -363,6 +365,10 @@ def test_table_has_library_features_unchanged(res):
         cols = [c for c in lib.select_dtypes("number").columns if c.startswith(("VM_", "VD_")) or c == "theta_QT_D"]
         assert cols and set(cols) <= set(tab.columns)
         a, b = tab[cols].to_numpy(float), lib[cols].reindex(tab.index).to_numpy(float)
-        assert np.array_equal(a, b, equal_nan=True)
+        if CORE:                                                # Rust-Kern: gleich bis auf Rundung statt bis aufs Bit
+            scale = np.nanmax(np.abs(b), axis=0)
+            np.testing.assert_allclose(a / scale, b / scale, rtol=0, atol=1e-9)
+        else:
+            assert np.array_equal(a, b, equal_nan=True)
         cols_seen.update(cols)
     assert set(HALF_SAMPLE_COLS_250) <= cols_seen
