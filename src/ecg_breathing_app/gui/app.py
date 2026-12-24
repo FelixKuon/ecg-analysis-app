@@ -151,7 +151,6 @@ def _shots(app, win: MainWindow, outdir: Path) -> list:
 
 def main(argv=None) -> int:
     from ..core.console import safe_console
-    from ..core.pipeline import warm_up
     safe_console()                                       # Windows: cp1252-stdout darf die Verarbeitung nicht abbrechen
     logging.basicConfig(level=logging.INFO)
     argv = list(sys.argv if argv is None else argv)
@@ -171,7 +170,6 @@ def main(argv=None) -> int:
     if args.theme:
         win._select_theme(args.theme)
     win.show()
-    warm_up()                                            # meegkit im Hintergrund laden, waehrend die Datei ausgesucht wird
     if args.smoke:
         if not args.file:
             print("--smoke braucht eine Datei", file=sys.stderr)

@@ -46,7 +46,7 @@ def test_json_is_plain(tmp_path):
     p = tmp_path / "x.json"
     Settings().save(p)
     d = json.loads(p.read_text())
-    assert d["schema_version"] == 2 and d["load"]["fs"] == 250 and d["ecg_filter"]["hp_taps"] is None
+    assert d["schema_version"] == 3 and d["load"]["fs"] == 250 and d["ecg_filter"]["hp_taps"] is None
 
 
 def test_migrate_v1_default_hp_to_geometry_default():
@@ -76,3 +76,11 @@ def test_app_version_consistent():
     from ecg_breathing_app import __version__
     toml = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
     assert re.search(r'^version = "([^"]+)"', toml, re.M).group(1) == __version__
+
+
+def test_migrate_v2_zapline_to_remove_hum():
+    old = {"schema_version": 2, "ecg_filter": {"use_zapline": False, "nremove_zap": 2, "fline": 60.0, "hp_cutoff": 0.7}}
+    f = Settings.from_dict(old).ecg_filter
+    assert f.remove_hum is False and f.fline == 60.0 and f.hp_cutoff == 0.7
+    assert Settings.from_dict({"schema_version": 2, "ecg_filter": {"use_zapline": True}}).ecg_filter.remove_hum is True
+    assert Settings.from_dict({"schema_version": 1, "ecg_filter": {"use_zapline": False}}).ecg_filter.remove_hum is False

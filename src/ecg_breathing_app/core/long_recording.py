@@ -1,6 +1,6 @@
 """Lange Aufnahmen (24-Stunden-EKG): blockweise auswerten statt das ganze Signal im Speicher zu halten.
 
-Ab ``LONG_S`` rechnet ``vcgsuite.LongRecording`` (ab 0.5.0) die Kette in Bloecken zu 30 min mit Rand. Im Speicher bleiben die Tabellen je
+Ab ``LONG_S`` rechnet ``vcgsuite.LongRecording`` die Kette in Bloecken zu 30 min mit Rand. Im Speicher bleiben die Tabellen je
 Schlag; Signalausschnitte fuer die Plots rechnet ``LongSignal.between`` bei Bedarf (die zuletzt gebrauchten Bloecke bleiben gemerkt). Je
 Block entstehen gleich die VCG-Tabelle, die Grundlinien und die R-Vektoren, damit das Signal nicht ein zweites Mal gefiltert werden muss.
 """
@@ -20,10 +20,6 @@ LONG_S = 2 * 3600.0            # ab dieser Dauer blockweise (kuerzer: am Stueck,
 MAX_SIGNAL_S = 3600.0          # laengster Signalausschnitt, den ein Plot anfordern darf
 BASE_COLS = ["bx", "by", "bz", "src", "kind"]
 R_COLS = ["Rx", "Ry", "Rz"]
-
-
-def available() -> bool:
-    return hasattr(vcg, "LongRecording")
 
 
 def default_workers() -> int:
@@ -47,7 +43,7 @@ class LongSignal:
 
 
 def open_long(path, mode: str, sep: str, load, filt) -> LongSignal:
-    opts = dict(use_zapline=filt.use_zapline, fline=filt.fline, nremove_zap=filt.nremove_zap, hp_cutoff=filt.hp_cutoff,
+    opts = dict(remove_hum=filt.remove_hum, fline=filt.fline, hp_cutoff=filt.hp_cutoff,
                 hp_taps=filt.hp_taps, lp_cutoff=filt.lp_cutoff, lp_taps=filt.lp_taps)
     if mode == "12ch":
         opts["transform"] = load.transform

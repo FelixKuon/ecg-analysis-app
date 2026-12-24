@@ -2,7 +2,7 @@
 
 Desktop-App `ecg-breathing-app`. Spezifikation in `docs/SPEC.md` **zuerst lesen**, Designsystem in `docs/DESIGN.md`, Fallen im README („Bekannte Fallen“).
 
-- Eigenstaendiges Projekt; nutzt `vcgsuite[viz,zapline]==0.4.0` (PyPI; VCG auf dem Geometriesignal `Xg/Yg/Zg`, Grundlinie D,
+- Eigenstaendiges Projekt; nutzt `vcgsuite[viz,rust]==0.5.0` (PyPI; VCG auf dem Geometriesignal `Xg/Yg/Zg`, Grundlinie D,
   Laufzeit linear), die Bibliothek wird hier nicht veraendert.
   Eigene Logik gehoert nach `src/ecg_breathing_app/core/`.
 - Schichten strikt: `core`, `plots`, `themes` und `headless` importieren **kein** Qt. Nur `gui` darf PySide6.

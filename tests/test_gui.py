@@ -1479,8 +1479,6 @@ def test_long_recording_in_all_pages(app, win, easi_rot_file, monkeypatch):
     """Lange Aufnahme (blockweise, ohne ``df_analysis``): alle Bereiche zeigen etwas, auch die Uebersicht ueber alles."""
     from ecg_breathing_app.core import long_recording
     from ecg_breathing_app.plots import signal
-    if not long_recording.available():
-        pytest.skip("braucht vcgsuite ab 0.5.0")
     monkeypatch.setattr(long_recording, "LONG_S", 30.0)
     win.open_path(str(easi_rot_file[0]))
     st = win.state

@@ -15,30 +15,20 @@ from ecg_breathing_app.core.vcg import beat_baselines, compute_vcg_table, vector
 from ecg_breathing_app.themes import STANDARD
 from synth import write_easi_rot
 
-needs_long = pytest.mark.skipif(not long_recording.available(), reason="braucht vcgsuite ab 0.5.0 (LongRecording)")
-
-
-def _settings():
-    s = Settings()
-    s.ecg_filter.use_zapline = False            # ZapLine haengt vom Block ab
-    return s
-
 
 @pytest.fixture(scope="module")
 def results(tmp_path_factory):
     """(am Stueck, in Bloecken) fuer dieselbe Datei."""
-    if not long_recording.available():
-        pytest.skip("braucht vcgsuite ab 0.5.0")
     import vcgsuite.long as vl
     f = tmp_path_factory.mktemp("long") / "synth.txt"
     write_easi_rot(f, duration=300.0)
-    whole = Analysis(f).run(_settings())
+    whole = Analysis(f).run(Settings())
     with pytest.MonkeyPatch.context() as m:
         m.setattr(long_recording, "LONG_S", 200.0)
         init = vl.LongRecording.__init__
         m.setattr(vl.LongRecording, "__init__", lambda self, *a, **k: init(self, *a, **{**k, "block_s": 120.0, "margin_s": 30.0}))
         steps = []
-        blocks = Analysis(f).run(_settings(), lambda text, x: steps.append(x))
+        blocks = Analysis(f).run(Settings(), lambda text, x: steps.append(x))
     assert whole.long is None and blocks.long is not None and blocks.long.rec.n_blocks >= 2
     assert steps == sorted(steps) and len(steps) > 4                 # Fortschritt je Block
     return whole, blocks
@@ -52,7 +42,6 @@ def _close(a, b, cols, tol=1e-4):
         np.testing.assert_allclose(y, x, rtol=0, atol=atol, err_msg=c)
 
 
-@needs_long
 def test_tables_equal_whole_recording(results):
     a, b = results
     _close(a.df_rr, b.df_rr, a.df_rr.columns)
@@ -64,7 +53,6 @@ def test_tables_equal_whole_recording(results):
     _close(beat_baselines(a), beat_baselines(b), ["bx", "by", "bz", "src"])
 
 
-@needs_long
 def test_signal_views_equal_whole_recording(results):
     from ecg_breathing_app.plots.signal import available_signals, rpeak_figure, signal_figure
     from ecg_breathing_app.plots.vcg3d import vcg_loop_figure
@@ -89,13 +77,11 @@ def test_signal_views_equal_whole_recording(results):
     np.testing.assert_allclose(projection_beat(b, 50).xyz, projection_beat(a, 50).xyz, atol=1e-6)
 
 
-@needs_long
 def test_derived_values_equal(results):
     a, b = (compute_derived(r, EdrSettings.for_channel("Rpeak_r"), (90, 150)) for r in results)
     assert a.rate.rpm == b.rate.rpm and a.hrv.rmssd_ms == pytest.approx(b.hrv.rmssd_ms) and a.theta_wrap == b.theta_wrap
 
 
-@needs_long
 def test_too_long_views_are_refused(results, monkeypatch):
     monkeypatch.setattr(long_recording, "MAX_SIGNAL_S", 30.0)
     with pytest.raises((RecordingError, HeartVectorError), match="Ausschnitt zu lang"):

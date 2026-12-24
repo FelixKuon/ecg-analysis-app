@@ -52,6 +52,13 @@ R-Zacken, Atmung (EDR/RSA), HRV, Herzvektor, VCG-Kennzahlen, Export. Rechtsklick
 
 Die Versionsnummer steht unten in der Seitenleiste.
 
+- **0.2.0** (Grundlage `vcgsuite` 0.5.0). **Die Werte ändern sich gegenüber 0.1.0, Ergebnisse beider Versionen nicht mischen:**
+  - **Fehler behoben:** In der Umrechnung auf den Herzvektor waren einzelne Vorzeichen falsch (EASI und 12 Kanäle). Betroffen
+    sind alle Winkel, Richtungen, Flächen und Amplituden des Herzvektors.
+  - **Netzbrummen** wird mit einem neuen Verfahren entfernt, das den QRS nicht mehr verformt, jetzt auch beim Einkanal-EKG.
+    Außerhalb Europas gegebenenfalls die Netzfrequenz auf 60 Hz stellen. Alte gespeicherte Einstellungen lassen sich weiter laden.
+  - **Viel schneller:** 30 Minuten sind in wenigen Sekunden ausgewertet, die Diagramme erscheinen 2- bis 4-mal so schnell.
+  - **24-Stunden-EKGs** lassen sich auswerten, ohne den Arbeitsspeicher zu füllen.
 - **0.1.0** (erste veröffentlichte Version, Grundlage `vcgsuite` 0.4.0):
   - **Schneller bei langen Aufnahmen:** eine 30-Minuten-Aufnahme ist in gut anderthalb Minuten ausgewertet (vorher
     knapp drei). Die Werte sind dieselben.

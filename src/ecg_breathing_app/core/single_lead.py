@@ -67,10 +67,10 @@ def load_signal(info: FileInfo, start_sec: float, duration, filt) -> pd.DataFram
     (``fir_bandpass`` mit festem Hochpass 1,5 Hz / 201 Taps, ``ANNOTATION_HP``; Tiefpass aus den Einstellungen).
     Der einstellbare Hochpass gilt nur fuer das Geometriesignal des Herzvektors, das es hier nicht gibt.
 
-    ZapLine entfaellt: das Verfahren trennt die Netzstoerung ueber mehrere Kanaele; den Rest daempft der Tiefpass.
+    Davor wird wie beim Herzvektor das Netzbrummen abgezogen (``remove_mains`` rechnet je Kanal), falls eingeschaltet.
     ``Time`` beginnt wie bei ``vcgsuite`` im Fenster bei 0.
     """
-    from vcgsuite.preprocessing.filter import fir_bandpass
+    from vcgsuite.preprocessing import fir_bandpass, remove_mains
     cols = [c for c in (info.time_col, info.signal_col) if c]
     try:
         raw = pd.read_csv(info.path, sep=info.sep, usecols=cols, encoding="utf-8-sig")[info.signal_col]
@@ -92,6 +92,8 @@ def load_signal(info: FileInfo, start_sec: float, duration, filt) -> pd.DataFram
     nyq = fs / 2
     if not 0 < ANNOTATION_HP_HZ < filt.lp_cutoff < nyq:
         raise RecordingError(f"EKG-Filter passt nicht zur Abtastrate {fs:g} Hz (Tiefpass muss unter {nyq:g} Hz liegen).")
+    if filt.remove_hum:
+        x = remove_mains([x], fs=fs, fline=filt.fline)[0]
     y = fir_bandpass([x], fs=fs, hp_cutoff=ANNOTATION_HP_HZ, hp_taps=ANNOTATION_HP_TAPS,
                      lp_cutoff=filt.lp_cutoff, lp_taps=filt.lp_taps)[0]
     df = pd.DataFrame({"Time": np.arange(len(y)) / fs, SIGNAL_COL: y})

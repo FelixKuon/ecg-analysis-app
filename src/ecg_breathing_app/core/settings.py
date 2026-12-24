@@ -12,7 +12,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 2       # 2: Hochpass gilt nur fuer das Geometriesignal (vcgsuite 0.2.0), Standard 0,5 Hz / Taps automatisch
+SCHEMA_VERSION = 3       # 3: ``remove_hum`` statt ZapLine (vcgsuite 0.5.0); 2: Hochpass gilt nur fuer das Geometriesignal (vcgsuite 0.2.0), Standard 0,5 Hz / Taps automatisch
 TRANSFORMS = ("IDT", "KORS", "QLSV", "PLSV")
 
 
@@ -64,9 +64,8 @@ class EcgFilterSettings:
     """EKG-Filter. ``hp_cutoff``/``hp_taps``: Hochpass des **Geometriesignals** (``Xg/Yg/Zg``: VCG-Kennzahlen,
     Grundlinie D, 3D-Schleife, globale Wellengrenzen). ``hp_taps=None`` = Kernlaenge 4 s (vcgsuite ``hp_taps_for``).
     Die Annotation nutzt immer 1,5 Hz / 201 Taps (``ANNOTATION_HP_HZ``); der Einkanal-Weg ebenso, er hat keine Geometrie."""
-    use_zapline: bool = True
-    fline: float = 50.0
-    nremove_zap: int = 1
+    remove_hum: bool = True            # Netzbrummen je Kanal abziehen (vcgsuite ``remove_mains``), auch beim Einkanal-Weg
+    fline: float = 50.0                # Netzfrequenz; 60 Hz in Nordamerika
     hp_cutoff: float = 0.5
     hp_taps: Optional[int] = None
     lp_cutoff: float = 37.5
@@ -267,6 +266,8 @@ class Settings:
             raise ValueError(f"Preset-Version {ver} ist neuer als unterstuetzt ({SCHEMA_VERSION})")
         if ver < 2:
             d = _migrate_v1(d)
+        if ver < 3:
+            d = _migrate_v2(d)
         s = _build(cls, d)
         s.validate()
         return s
@@ -286,6 +287,14 @@ def _migrate_v1(d: dict) -> dict:
     f = d.get("ecg_filter")
     if isinstance(f, dict) and f.get("hp_cutoff", 1.5) == 1.5 and f.get("hp_taps", 201) == 201:
         d = {**d, "ecg_filter": {**f, "hp_cutoff": 0.5, "hp_taps": None}}
+    return d
+
+
+def _migrate_v2(d: dict) -> dict:
+    """Schema 2 -> 3: ZapLine gibt es nicht mehr. War es aus, bleibt auch die neue Brumm-Entfernung aus."""
+    f = d.get("ecg_filter")
+    if isinstance(f, dict) and "use_zapline" in f:
+        d = {**d, "ecg_filter": {**f, "remove_hum": f["use_zapline"]}}
     return d
 
 

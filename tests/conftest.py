@@ -26,7 +26,9 @@ def easi_rot_file(tmp_path_factory):
     return p, beats
 
 
-R_MINUS_X = (-0.97, 0.0, -0.24)                 # R-Vektor nahe −X: θ springt mit der Atmung bei ±180°
+# Nach dem Filter zeigt der R-Vektor auf (-1, 0, 0) und Y laeuft mit der Atmung durch 0: Der Hochpass der Annotation (1,5 Hz) zieht das Mittel
+# der Umgebung samt T-Welle ab und verschiebt R hier um +0,24 in Y und +0,13 in Z; die Vorgabe gleicht das aus.
+R_MINUS_X = (-1.0, -0.3, -0.15)
 
 
 @pytest.fixture(scope="session")

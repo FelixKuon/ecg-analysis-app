@@ -43,7 +43,7 @@ Spalte `ECG`/`EKG` oder genau eine Signalspalte neben einer Zeitspalte (`Time`, 
 Die Abtastrate kommt aus der Zeitspalte (Einheit aus dem Namen, sonst ms bei Schritten > 0,5); ohne Zeitspalte gilt die
 eingestellte Rate. Luecken in der Zeitachse werden abgelehnt. Format in den Einstellungen: „automatisch“ oder „Einkanal (CSV)“.
 
-- **Verarbeitung** (`core/single_lead.py`): FIR-Hoch-/Tiefpass wie beim VCG-Weg (ohne ZapLine, das mehrere Kanaele braucht).
+- **Verarbeitung** (`core/single_lead.py`): FIR-Hoch-/Tiefpass wie beim VCG-Weg (einschliesslich Netzbrummen).
 - **R-Zacken** (Einstellungen -> Laden -> „R-Zacken (Einkanal)“, wirkt nach „Neu berechnen“): Standard ist der
   Visibility-Graph-Detektor FastNVG aus [vg-beat-detectors](https://github.com/JonasEmrich/vg-beat-detectors), waehlbar sind
   auch FastWHVG und die eigene QRS-Energiehuelle (Schwelle 30 % des gleitenden 98. Perzentils). Alle setzen den Schlag auf
@@ -369,20 +369,19 @@ klaeren, ob das erlaubt ist.
 | Stand | Schlaege | VCG-Tabelle | gesamt |
 |---|---|---|---|
 | App 0.1.0, vcgsuite 0.4.0 | 44,8 s | 52,7 s | 100 s |
-| diese App, vcgsuite 0.4.0 | 46,7 s | 46,2 s | 96 s |
-| diese App, vcgsuite-Branch `tempo` (0.5.0) | 0,7 s | 10,2 s | 12,8 s |
-| dazu Rust-Kern `vcgcore` | 0,4 s | 0,6 s | 3,0 s |
+| App 0.2.0, vcgsuite 0.5.0 ohne Rust-Kern | 0,7 s | 10,2 s | 12,8 s |
+| App 0.2.0, vcgsuite 0.5.0 mit Rust-Kern (Standard) | 0,4 s | 0,6 s | 3,0 s |
 
 Neues Analysefenster: rund 400 ms -> 25 ms (EDR und Scalogramm bleiben gespeichert, `session.edr_and_scalogram`). Die Zahlen sind
 gleich: umgeschriebene Schleifen bis auf Rundung (1e-13), Rust-Kern gegen Python 1e-11 (relativ zum groessten Wert der Spalte).
 
 ## Lange Aufnahmen (24-Stunden-EKG)
 
-Ab 2 h Dauer rechnet die App EASI- und 12-Kanal-Aufnahmen blockweise (`core/long_recording.py`, braucht vcgsuite ab 0.5.0): Im Speicher bleiben die
+Ab 2 h Dauer rechnet die App EASI- und 12-Kanal-Aufnahmen blockweise (`core/long_recording.py`): Im Speicher bleiben die
 Tabellen je Schlag, Signalausschnitte fuer die Plots werden bei Bedarf gerechnet (hoechstens 60 min auf einmal). Echtes 24-h-EASI-EKG
 (Long-Term ST Database s30801, 23,8 h, 95 231 Schlaege; Linux, 4 Kerne, mit Rust-Kern): 79 s bis zu allen Tabellen, danach neues
 Analysefenster 0,2 s (das erste 5 s), Sprung an eine andere Stelle im Signal 1 s, Export 26 s; hoechstens 2,4 GB. Dieselben Schlaege, Marken und
-Kennzahlen wie am Stueck; nur ZapLine und das Auffuellen fehlender Grundlinien am Blockrand haengen vom Block ab. SampEn entfaellt ueber
+Kennzahlen wie am Stueck; nur das Auffuellen fehlender Grundlinien am Blockrand haengt vom Block ab. SampEn entfaellt ueber
 20 000 Schlaegen, der Kanalvergleich rechnet in groesseren Schritten.
 
 ## Bekannte Fallen
@@ -561,8 +560,8 @@ Kennzahlen wie am Stueck; nur ZapLine und das Auffuellen fehlender Grundlinien a
   PyInstaller verschiebt sie nach `Versions/Resources` -> `QtWebEngineProcess` wird nicht gefunden (SIGABRT beim
   Start). `fix_webengine_framework.py` behebt das, danach muss neu signiert werden. Vor einem Versionssprung
   von PySide6/PyInstaller den Selbsttest laufen lassen.
-- Fehlende dynamische Imports im Bundle (`array_api_compat.numpy.fft` aus `pyriemann`) -> im `.spec`
-  ueber `collect_submodules` fuer `array_api_compat`, `pyriemann`, `meegkit` abgedeckt.
+- **Rechenkern im Bundle:** `vcgcore` (Rust) importiert vcgsuite nur versuchsweise; fehlt er, rechnet die App ohne Fehlermeldung mit Python
+  weiter, nur viel langsamer. Deshalb steht er im `.spec` ausdruecklich unter `hidden`.
 - **Herzvektor: Einheiten und Formeln.** θ = atan2(Y, X), φ = arccos(Z / r) am naechsten Abtastwert zu `t_R_peak+`, Heartmovement =
   |φ + iθ| -- dieselbe Formel wie `vcgsuite.compute_beat_rotation`, per Test identisch mit `Rpeak_ca` (Bogenmass; angezeigt in Grad) und
   |R| mit `Rpeak_r` (a.u.). θ springt bei ±180° (R-Vektor nahe −X); Heartmovement nutzt wie die Bibliothek den ungefalteten Wert, der

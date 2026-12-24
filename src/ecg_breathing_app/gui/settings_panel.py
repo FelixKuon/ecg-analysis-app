@@ -61,9 +61,9 @@ class SettingsPanel(QScrollArea):
         lay.addWidget(box)
 
         # EKG-Filter
-        self.zap = check(tr("gui.filter.zapline"), True)
+        self.hum = check(tr("gui.filter.remove_hum"), True)
+        self.hum.setToolTip(tr("gui.filter.remove_hum_tip"))
         self.fline = dspin(1, 500, 50, 10, 1, " Hz")
-        self.nremove = ispin(1, 10, 1)
         # Hochpass nur fuer das Geometriesignal (vcgsuite 0.2.0); Taps 1 = automatisch (Kern 4 s, None in den Einstellungen)
         self.hp = dspin(0.01, 100, 0.5, 0.1, 2, " Hz"); self.hp_taps = ispin(1, 4001, 1, 2)
         self.hp_taps.setSpecialValueText(tr("gui.filter.hp_taps_auto"))
@@ -72,8 +72,8 @@ class SettingsPanel(QScrollArea):
         self.lp = dspin(1, 500, 37.5, 1, 1, " Hz"); self.lp_taps = ispin(3, 2001, 21, 2)
         ann_hp = QLabel(tr("gui.filter.annotation_hp", hz=ANNOTATION_HP_HZ, taps=ANNOTATION_HP_TAPS))
         ann_hp.setObjectName("secondary"); ann_hp.setWordWrap(True)
-        box, _ = group(tr("gui.group.filter"), [(None, self.zap), (tr("gui.filter.fline"), self.fline),
-                                                (tr("gui.filter.nremove"), self.nremove), (tr("gui.filter.hp"), self.hp),
+        box, _ = group(tr("gui.group.filter"), [(None, self.hum), (tr("gui.filter.fline"), self.fline),
+                                                (tr("gui.filter.hp"), self.hp),
                                                 (tr("gui.filter.hp_taps"), self.hp_taps), (tr("gui.filter.lp"), self.lp),
                                                 (tr("gui.filter.lp_taps"), self.lp_taps), (None, ann_hp)])
         lay.addWidget(box)
@@ -148,8 +148,8 @@ class SettingsPanel(QScrollArea):
         s.load = LoadSettings(mode=self.mode.currentData(), fs=self.fs.value(), start_sec=self.start.value(),
                               duration=self.duration.value() or None, transform=self.transform.currentData())
         s.beats = BeatSettings(detector_1ch=self.detector.currentData())
-        s.ecg_filter = EcgFilterSettings(use_zapline=self.zap.isChecked(), fline=self.fline.value(),
-                                         nremove_zap=self.nremove.value(), hp_cutoff=self.hp.value(),
+        s.ecg_filter = EcgFilterSettings(remove_hum=self.hum.isChecked(), fline=self.fline.value(),
+                                         hp_cutoff=self.hp.value(),
                                          hp_taps=self.hp_taps.value() if self.hp_taps.value() > 1 else None,
                                          lp_cutoff=self.lp.value(), lp_taps=self.lp_taps.value())
         s.artifacts = ArtifactSettings(enabled=self.art_on.isChecked(), correct=self.art_fix.isChecked(),
@@ -173,7 +173,7 @@ class SettingsPanel(QScrollArea):
         set_combo(self.mode, l.mode); self.fs.setValue(l.fs); self.start.setValue(l.start_sec)
         self.duration.setValue(l.duration or 0); set_combo(self.transform, l.transform)
         set_combo(self.detector, s.beats.detector_1ch)
-        self.zap.setChecked(f.use_zapline); self.fline.setValue(f.fline); self.nremove.setValue(f.nremove_zap)
+        self.hum.setChecked(f.remove_hum); self.fline.setValue(f.fline)
         self.hp.setValue(f.hp_cutoff); self.hp_taps.setValue(f.hp_taps or 1); self.lp.setValue(f.lp_cutoff); self.lp_taps.setValue(f.lp_taps)
         self.write_artifacts(a)
         for w in (self.p_start, self.p_stop, self.p_step, self.p_dur, self.p_onset, self.p_kind):

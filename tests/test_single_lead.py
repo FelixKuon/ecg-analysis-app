@@ -245,3 +245,20 @@ def test_detector_setting_does_not_rerun_vcg_beats(easi_file):
     r1 = a.run(Settings(beats=BeatSettings(detector_1ch="nvg")))
     r2 = a.run(Settings(beats=BeatSettings(detector_1ch="envelope")))
     assert r1.df_annotations is r2.df_annotations and "detector" not in r1.df_rr_raw.attrs
+
+
+def test_mains_hum_is_removed(tmp_path):
+    """Netzbrummen wird auch bei einem Kanal abgezogen (Schalter ``remove_hum``)."""
+    import pandas as pd
+    p, q = tmp_path / "sauber.csv", tmp_path / "brumm.csv"
+    write_1ch(p, duration=60.0)
+    d = pd.read_csv(p)
+    amp = 0.3 * np.ptp(d["ECG"])
+    d["ECG"] += amp * np.sin(2 * np.pi * 50.0 * np.arange(len(d)) / 250 + 0.5)
+    d.to_csv(q, index=False)
+    err = {}
+    for hum in (True, False):
+        s = Settings(); s.ecg_filter.remove_hum = hum; s.ecg_filter.lp_cutoff = 90.0        # hoher Tiefpass: laesst 50 Hz durch
+        a, b = (Analysis(f).run(s).df_analysis["ECG"].to_numpy() for f in (p, q))
+        err[hum] = np.sqrt(np.mean((a - b)[500:-500] ** 2))
+    assert err[False] > 0.5 * amp and err[True] < 0.03 * err[False]

@@ -41,7 +41,7 @@ def test_fix_is_idempotent_and_reports_missing(tmp_path):
 
 def _make_icon():
     import pytest
-    pytest.importorskip("matplotlib")                                    # kommt ueber vcgsuite -> meegkit (nicht direkt)
+    pytest.importorskip("matplotlib")                                    # nur Entwicklung (Extra dev)
     s = importlib.util.spec_from_file_location("make_icon", Path(__file__).parent.parent / "packaging" / "make_icon.py")
     mod = importlib.util.module_from_spec(s)
     s.loader.exec_module(mod)

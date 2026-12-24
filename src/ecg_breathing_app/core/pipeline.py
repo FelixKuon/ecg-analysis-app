@@ -12,7 +12,6 @@ Aendert sich nur eine spaetere Einstellung, laufen nur die Stufen ab dieser Eins
 from __future__ import annotations
 
 import json
-import threading
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Optional
@@ -124,7 +123,7 @@ def _run_signal(path: Path, s: Settings) -> SignalResult:
     f = s.ecg_filter
     if mode == "1ch":                                # ein Kanal: kein Herzvektor, eigener Weg (core.single_lead)
         return SignalResult(info=info, df_analysis=single_lead.load_signal(info, s.load.start_sec, s.load.duration, f))
-    if window >= long_recording.LONG_S and long_recording.available():
+    if window >= long_recording.LONG_S:
         try:
             return SignalResult(info=info, df_analysis=None, long=long_recording.open_long(path, mode, info.sep, s.load, f))
         except (KeyError, ValueError) as e:
@@ -132,7 +131,7 @@ def _run_signal(path: Path, s: Settings) -> SignalResult:
     kwargs = dict(
         mode=mode, fs=s.load.fs, sep=info.sep,
         start_sec=s.load.start_sec, duration=s.load.duration,
-        use_zapline=f.use_zapline, fline=f.fline, nremove_zap=f.nremove_zap,
+        remove_hum=f.remove_hum, fline=f.fline,
         hp_cutoff=f.hp_cutoff, hp_taps=f.hp_taps, lp_cutoff=f.lp_cutoff, lp_taps=f.lp_taps,   # Hochpass: nur Geometrie (Xg/Yg/Zg)
         # parse_subject_id raet bei fremden Dateinamen falsche IDs -> Dateiname verwenden
         subject_id_fn=lambda p: (Path(p).stem, Path(p).stem),
@@ -166,19 +165,6 @@ def _run_beats(sig: SignalResult, detector_1ch: str = "envelope", progress=None)
     df_r = vcg.compute_beat_rotation(ann, df)
     df_rr = vcg.build_rr_dataframe(df_r)
     return BeatResult(df_analysis=df, df_annotations=ann, df_r=df_r, df_rr_raw=df_rr)
-
-
-def warm_up() -> threading.Thread:
-    """ZapLine (meegkit) laedt beim ersten Import scikit-learn und matplotlib nach (~1 s). Im Hintergrund vorab laden, damit die
-    erste Datei nicht darauf wartet."""
-    def load():
-        try:
-            from meegkit import dss  # noqa: F401
-        except Exception:                            # fehlt es, meldet sich load_and_process mit einer klaren Meldung
-            pass
-    t = threading.Thread(target=load, name="warm-up", daemon=True)
-    t.start()
-    return t
 
 
 class Analysis:

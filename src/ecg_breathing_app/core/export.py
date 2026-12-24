@@ -122,7 +122,8 @@ def export_bundle(folder, res: AnalysisResult, derived: Derived, protocol: Optio
             # Werte haengen an den Versionen (vcgsuite 0.2.0: Geometriesignal, Grundlinie D) und an den Filtern
             "app_version": __version__, "vcgsuite_version": getattr(vcgsuite, "__version__", None),
             "filters": {"annotation_hp_hz": ANNOTATION_HP_HZ, "annotation_hp_taps": ANNOTATION_HP_TAPS,
-                        "lp_hz": res.settings.ecg_filter.lp_cutoff}}
+                        "lp_hz": res.settings.ecg_filter.lp_cutoff,
+                        "mains_removed_hz": res.settings.ecg_filter.fline if res.settings.ecg_filter.remove_hum else None}}
     if has_vcg(res):                                      # Einkanal hat kein Geometriesignal
         info["filters"].update({"geometry_hp_hz": res.settings.ecg_filter.hp_cutoff,
                                 "geometry_hp_taps": res.settings.ecg_filter.hp_taps or "auto (4 s)"})

@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .. import __version__
-from ..core.pipeline import warm_up
 from .service import Service, ServiceError
 
 INSTRUCTIONS = """Auswertung lokaler EKG-Aufnahmen (CardioSecur-EASI, 12 Kanaele, Einkanal): Herzfrequenz, Atemfrequenz aus dem EKG, \
@@ -81,5 +80,4 @@ def build_server(service: Service):
 
 def serve(service: Service) -> None:
     server = build_server(service)
-    warm_up()
     server.run("stdio")

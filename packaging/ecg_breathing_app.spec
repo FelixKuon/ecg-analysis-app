@@ -17,15 +17,11 @@ datas += collect_data_files("pywt")                    # Wavelet-Daten
 datas += collect_data_files("ecg_breathing_app")       # i18n/*.json
 datas += collect_data_files("vcgsuite")
 hidden = collect_submodules("vcgsuite") + collect_submodules("ecg_breathing_app")
-# dynamisch nachgeladene Pakete der Kette vcgsuite -> meegkit -> pyriemann -> array_api_compat
-for pkg in ("array_api_compat", "pyriemann", "meegkit"):
-    hidden += collect_submodules(pkg)
-    datas += collect_data_files(pkg)
-hidden += ["scipy.special._cdflib"]
+hidden += ["vcgcore", "scipy.special._cdflib"]          # vcgcore: Rechenkern (Rust), wird von vcgsuite nur versuchsweise importiert
 
 # Nicht benoetigt (spart Platz): Notebook-/Test-Werkzeuge, Chrome-gebundener PNG-Export
 excludes = ["tkinter", "IPython", "jupyter", "notebook", "nbformat", "pytest", "kaleido", "choreographer",
-            "matplotlib.tests", "PyQt5", "PyQt6", "PySide2",
+            "matplotlib", "PyQt5", "PyQt6", "PySide2",
             # GPLv3: nicht in die weitergegebene App, bis die Lizenzfrage entschieden ist. Ohne das Paket nimmt der
             # Einkanal-Weg die QRS-Huellkurve (VG-Eintraege gesperrt). Zum Einschliessen diese Zeile entfernen.
             "vg_beat_detectors"]

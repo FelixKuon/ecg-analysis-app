@@ -42,7 +42,7 @@ docs/
 
 1. **Laden** — Format an der Kopfzeile erkannt: `R;M;L` → EASI, `V1;…;aVF` → 12-Kanal.
    Abtastrate (Default 250 Hz), Zeitfenster Start/Dauer.
-2. **EKG-Filter** — ZapLine (an/aus, 50/60 Hz, Komponenten), FIR-Hochpass, FIR-Tiefpass
+2. **EKG-Filter** — Netzbrummen abziehen (an/aus, 50/60 Hz), FIR-Hochpass, FIR-Tiefpass
    (Grenzfrequenz und Taps einstellbar).
 3. **Transformation** — EASI: fest (W·T). 12-Kanal: Auswahl IDT / KORS / QLSV / PLSV.
 4. **Beats** — R-Peak-Detektion, R-Turn, Beat-Annotation, Beat-Rotation
