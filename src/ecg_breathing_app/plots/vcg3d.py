@@ -135,6 +135,12 @@ def _baseline_mean(res, rows):
     return None if ok.empty else ok[["bx", "by", "bz"]].median().to_numpy(float)
 
 
+def _nearest(grid, x) -> int:
+    """Naechster Rasterpunkt, bei Gleichstand (bis auf 1 µs) der fruehere."""
+    d = np.abs(grid - x)
+    return int(np.flatnonzero(d <= d.min() + 1e-6)[0])
+
+
 def _peak_point(seg):
     return seg[int(np.argmax(np.linalg.norm(seg, axis=1)))]
 
@@ -164,7 +170,7 @@ def vcg_loop_figure(res: AnalysisResult, theme: Theme, mode: str = "single", bea
         base = _baseline_mean(res, rows)
         curves = [_mean_beat_curves(mb)]
         note = tr("plot.vcg.mean_note", n=mb["n"])
-        marker_pts = {m: (mb["xyz"][np.argmin(abs(mb["grid"] - o))], MARKER_SEGMENT[m]) for m, o in mb["off"].items()
+        marker_pts = {m: (mb["xyz"][_nearest(mb["grid"], o)], MARKER_SEGMENT[m]) for m, o in mb["off"].items()
                       if m in MARKER_SEGMENT and mb["grid"][0] <= o <= mb["grid"][-1]}
     else:
         if mode == "single":
