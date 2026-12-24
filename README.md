@@ -375,6 +375,15 @@ klaeren, ob das erlaubt ist.
 Neues Analysefenster: rund 400 ms -> 25 ms (EDR und Scalogramm bleiben gespeichert, `session.edr_and_scalogram`). Die Zahlen sind
 gleich: umgeschriebene Schleifen bis auf Rundung (1e-13), Rust-Kern gegen Python 1e-11 (relativ zum groessten Wert der Spalte).
 
+## Lange Aufnahmen (24-Stunden-EKG)
+
+Ab 2 h Dauer rechnet die App EASI- und 12-Kanal-Aufnahmen blockweise (`core/long_recording.py`, braucht vcgsuite ab 0.5.0): Im Speicher bleiben die
+Tabellen je Schlag, Signalausschnitte fuer die Plots werden bei Bedarf gerechnet (hoechstens 60 min auf einmal). Echtes 24-h-EASI-EKG
+(Long-Term ST Database s30801, 23,8 h, 95 231 Schlaege; Linux, 4 Kerne, mit Rust-Kern): 79 s bis zu allen Tabellen, danach neues
+Analysefenster 0,2 s (das erste 5 s), Sprung an eine andere Stelle im Signal 1 s, Export 26 s; hoechstens 2,4 GB. Dieselben Schlaege, Marken und
+Kennzahlen wie am Stueck; nur ZapLine und das Auffuellen fehlender Grundlinien am Blockrand haengen vom Block ab. SampEn entfaellt ueber
+20 000 Schlaegen, der Kanalvergleich rechnet in groesseren Schritten.
+
 ## Bekannte Fallen
 
 - **Staerkste RR-Schwingung ist nicht immer Atmung.** Bei hoher Herzfrequenz ist die RSA schwach; dann praegen

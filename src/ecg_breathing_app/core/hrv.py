@@ -34,6 +34,7 @@ BANDS_HZ = {"vlf": (0.003, 0.04), "lf": (0.04, 0.15), "hf": (0.15, 0.40)}
 RECOMMENDED_S = {"vlf": 300.0, "lf": 120.0, "hf": 60.0}      # Task Force: darunter nur eingeschraenkt belastbar
 MIN_COMPUTE_S = {"vlf": 180.0, "lf": 60.0, "hf": 30.0}       # darunter ist das Band nicht aufloesbar
 SAMPEN_MIN_BEATS = 50
+SAMPEN_MAX_BEATS = 20_000     # Aufwand waechst quadratisch (20 000 Schlaege: einige Sekunden)
 DFA_MIN_BEATS = 60
 PSD_FS = 4.0                  # Hz: Raster der interpolierten RR-Reihe
 PSD_MAX_SEGMENT_S = 120.0     # Welch-Segment hoechstens so lang (Hann, 50 % Ueberlappung)
@@ -135,8 +136,13 @@ def sample_entropy(x: np.ndarray, m: int = SAMPEN_M, r_frac: float = SAMPEN_R) -
     def count(mm):
         # Vorlagen der Laenge mm; fuer beide Laengen dieselben N-m Vorlagen (Richman & Moorman)
         tpl = np.lib.stride_tricks.sliding_window_view(x, mm)[: len(x) - m]
-        d = np.abs(tpl[:, None, :] - tpl[None, :, :]).max(axis=2)
-        return (np.sum(d <= r) - len(tpl)) / 2.0
+        hits = 0
+        for i in range(0, len(tpl), 256):                         # stueckweise: der Speicher waechst sonst quadratisch
+            near = np.abs(tpl[i:i + 256, None, 0] - tpl[None, :, 0]) <= r
+            for k in range(1, mm):
+                near &= np.abs(tpl[i:i + 256, None, k] - tpl[None, :, k]) <= r
+            hits += int(near.sum())
+        return (hits - len(tpl)) / 2.0
 
     b, a = count(m), count(m + 1)
     if a <= 0 or b <= 0:
@@ -154,10 +160,9 @@ def dfa_alpha1(x: np.ndarray, n_min: int = DFA_BOX[0], n_max: int = DFA_BOX[1]) 
         if k < 2:
             return None
         seg = y[: k * n].reshape(k, n)
-        tt = np.arange(n)
-        res = []
-        for s in seg:
-            res.append(s - np.polyval(np.polyfit(tt, s, 1), tt))
+        tt = np.arange(n) - (n - 1) / 2                           # Ausgleichsgerade je Box abziehen
+        res = seg - seg.mean(axis=1, keepdims=True)
+        res = res - (res @ tt)[:, None] / (tt @ tt) * tt
         F.append(np.sqrt(np.mean(np.square(res))))
     F = np.array(F)
     if (F <= 0).any():
@@ -228,7 +233,9 @@ def window_hrv(df_rr: pd.DataFrame, t0: float, t1: float, exclude: Optional[np.n
     sd2 = float(np.sqrt(sd2sq)) if sd2sq > 0 else float("nan")
     si = float(compute_baevsky_stress_index(rr_v))
 
-    se = sample_entropy(rr_v) if n_valid >= SAMPEN_MIN_BEATS else None
+    se = sample_entropy(rr_v) if SAMPEN_MIN_BEATS <= n_valid <= SAMPEN_MAX_BEATS else None
+    if n_valid > SAMPEN_MAX_BEATS:
+        notes.append(f"SampEn nicht berechnet (über {SAMPEN_MAX_BEATS} Beats).")
     dfa = dfa_alpha1(rr_v) if n_valid >= DFA_MIN_BEATS else None
     if n_valid < SAMPEN_MIN_BEATS:
         notes.append(f"SampEn/DFA nicht berechnet (unter {SAMPEN_MIN_BEATS}/{DFA_MIN_BEATS} Beats).")

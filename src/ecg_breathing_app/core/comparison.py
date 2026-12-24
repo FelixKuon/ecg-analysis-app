@@ -19,6 +19,8 @@ from .edr import (EdrError, Narrowband, beat_series_uniform, narrowband_amplitud
                   smooth_rate, spectrum_ridge)
 from .settings import AMPLITUDE_CHANNELS, amplitude_channel, available_channels
 
+MAX_COLUMNS = 7200         # Spektren je Kanal; bis 2 h bleibt es bei einem je Sekunde
+
 
 @dataclass
 class ChannelSpectrum:
@@ -51,6 +53,8 @@ def compute_comparison(df_rr: pd.DataFrame, win_s: float = 60.0, step_s: float =
                        "(Rpeak_r bzw. beim Einkanal QRS_amp) -- RR als Referenz waere zirkulaer.")
     if ref_channel not in df_rr.columns:
         raise EdrError(f"Kanal {ref_channel!r} fehlt in den Beat-Daten.")
+    span = float(df_rr["Time"].iloc[-1] - df_rr["Time"].iloc[0])
+    step_s = max(step_s, float(np.ceil(span / MAX_COLUMNS)))      # lange Aufnahmen: groebere Schritte (24 h: 12 s)
     channels = {}
     for ch in available_channels(df_rr.columns):
         t, y = beat_series_uniform(df_rr, ch)

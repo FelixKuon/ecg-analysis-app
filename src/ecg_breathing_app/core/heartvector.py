@@ -35,6 +35,7 @@ from scipy.signal import find_peaks
 from vcgsuite.config import LEAD_ORDER
 from vcgsuite.transform import MATRICES
 
+from .loading import sample_range
 from .pipeline import AnalysisResult
 
 BEAT_WINDOW_S = (0.30, 0.55)                     # gezeigter Schlag: R − 300 ms ... R + 550 ms
@@ -92,14 +93,14 @@ def _complete(ann: pd.DataFrame) -> np.ndarray:
 
 def lead_names(res: AnalysisResult) -> list:
     """Waehlbare Ableitungen: EASI ``V_IS/V_ES/V_AS``; 12-Kanal die 8 unabhaengigen Ableitungen der Transformation."""
-    cols = set(res.df_analysis.columns)
+    cols = set(res.signal_columns)
     if res.info.mode == "easi":
         return [c for c in EASI_LEADS if c in cols]
     return list(LEAD_ORDER)
 
 
 def transform_name(res: AnalysisResult) -> str:
-    return str(res.df_analysis.attrs.get("transform", res.settings.load.transform))
+    return str(res.signal_attrs.get("transform", res.settings.load.transform))
 
 
 def default_beat(res: AnalysisResult, window: Optional[tuple] = None) -> int:
@@ -125,7 +126,7 @@ def easi_matrix() -> np.ndarray:
 
 def projection_beat(res: AnalysisResult, beat_id: Optional[int] = None, window: Optional[tuple] = None) -> BeatLoop:
     """Ein Schlag (R − 300 ms ... R + 550 ms) als Schleife mit Wellencodes und allen waehlbaren Ableitungen."""
-    d, ann = res.df_analysis, res.df_annotations
+    ann = res.df_annotations
     if beat_id is None:
         beat_id = default_beat(res, window)
     row = ann[ann["beat_id"] == beat_id]
@@ -135,6 +136,7 @@ def projection_beat(res: AnalysisResult, beat_id: Optional[int] = None, window: 
     t_r = float(row["t_R_peak+"])
     if not np.isfinite(t_r):
         raise HeartVectorError(f"Schlag {beat_id} hat keine R-Zacke.")
+    d = res.signal_between(t_r - BEAT_WINDOW_S[0], t_r + BEAT_WINDOW_S[1])
     t = d["Time"].to_numpy(float)
     m = (t >= t_r - BEAT_WINDOW_S[0]) & (t <= t_r + BEAT_WINDOW_S[1])
     if m.sum() < 10:
@@ -216,6 +218,10 @@ def window_theta_wraps(res: AnalysisResult, window: tuple) -> bool:
     ann = getattr(res, "df_annotations", None)
     if ann is None or "t_R_peak+" not in ann:
         return False
+    if getattr(res, "long", None) is not None:             # R-Vektoren liegen je Schlag vor, das Signal nicht
+        t = ann["t_R_peak+"].to_numpy(float)
+        rvec = res.long.r_vec[(t >= float(window[0])) & (t <= float(window[1]))]
+        return len(rvec) >= 2 and theta_wraps(r_angles(rvec)[1])
     tr = np.sort(ann["t_R_peak+"].to_numpy(float))
     tr = tr[np.isfinite(tr) & (tr >= float(window[0])) & (tr <= float(window[1]))]
     if len(tr) < 2:
@@ -288,7 +294,6 @@ def heart_vector_series(res: AnalysisResult, window: tuple, f_resp: Optional[flo
     t0, t1 = float(window[0]), float(window[1])
     if t1 <= t0:
         raise HeartVectorError("Das Analysefenster ist leer.")
-    d = res.df_analysis
     ann = res.df_annotations.sort_values("beat_id").reset_index(drop=True)
     tr_all = ann["t_R_peak+"].to_numpy(float)
     ok = np.isfinite(tr_all)
@@ -296,6 +301,7 @@ def heart_vector_series(res: AnalysisResult, window: tuple, f_resp: Optional[flo
     sel = ann[ok & (tr_all >= t0) & (tr_all <= t1)].reset_index(drop=True)
     if len(sel) < 3:
         raise HeartVectorError(f"Zu wenige Schlaege im Analysefenster {t0:.0f}–{t1:.0f} s ({len(sel)}).")
+    d = res.signal_between(t0, t1)
     t = d["Time"].to_numpy(float)
     V = d[["X", "Y", "Z"]].to_numpy(float)
     tr = sel["t_R_peak+"].to_numpy(float)
@@ -311,14 +317,14 @@ def heart_vector_series(res: AnalysisResult, window: tuple, f_resp: Optional[flo
         for name, (a, b) in WAVE_EDGES.items():
             lo, hi = row.get(a, np.nan), row.get(b, np.nan)
             if np.isfinite(lo) and np.isfinite(hi) and hi > lo:
-                i, j = np.searchsorted(t, lo), np.searchsorted(t, hi, side="right")
+                i, j = sample_range(t, lo, hi)
                 if j - i >= 2:
                     w[name] = V[i:j][:: (1 if name == "QRS" else step)]
         waves.append(w)
         edges = [row.get(c, np.nan) for c in BOUNDS]
         edges = [e for e in edges if np.isfinite(e)]
         if len(edges) >= 2:
-            i, j = np.searchsorted(t, min(edges)), np.searchsorted(t, max(edges), side="right")
+            i, j = sample_range(t, min(edges), max(edges))
             loops.append(V[i:j][::step])
         else:
             loops.append(np.empty((0, 3)))

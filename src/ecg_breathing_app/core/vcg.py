@@ -41,6 +41,7 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
+from vcgsuite import _timeaxis
 from vcgsuite.annotation import add_global_boundaries
 from vcgsuite.features import loop as _loop
 from vcgsuite.features.loop import baseline as _bl
@@ -92,6 +93,7 @@ DEFAULT_PLOT = ("QRS_area", "T_area", "theta_QT_peak")
 FILL_S = 30.0               # fehlende Grundlinie: Median der Grundlinien der Nachbarschlaege in +-30 s
 FILL_MIN = 3                # ... wenn es dort mindestens so viele gibt, sonst kein Wert
 GEO_COLS = ("Xg", "Yg", "Zg")
+EDGE_S = getattr(_timeaxis, "EDGE_S", 0.0)   # Toleranz von Fenstergrenzen wie in vcgsuite (ab 0.5.0; davor keine)
 
 
 
@@ -106,8 +108,8 @@ def _segments(t: np.ndarray, a: np.ndarray, b: np.ndarray, min_n: int):
     weniger als ``min_n`` Punkte darin liegen."""
     ok = np.isfinite(a) & np.isfinite(b)
     ok &= np.where(ok, b, 0.0) > np.where(ok, a, 0.0)
-    i = np.searchsorted(t, np.where(ok, a, t[0]))
-    j = np.searchsorted(t, np.where(ok, b, t[0]), side="right")
+    i = np.searchsorted(t, np.where(ok, a, t[0]) - EDGE_S)
+    j = np.searchsorted(t, np.where(ok, b, t[0]) + EDGE_S, side="right")
     ok &= j - i >= min_n
     return np.where(ok, i, 0), np.where(ok, j, 0)
 
@@ -188,6 +190,8 @@ def beat_baselines(res: AnalysisResult) -> pd.DataFrame:
     (2 = flachstes Fenster, 1 = Rueckfall 40..75 ms nach dem vorigen T-Ende, NaN). Index = ``beat_id``.
 
     Die Fenster sucht vcgsuite fuer alle Schlaege gemeinsam (``_baseline_windows``). Das Ergebnis wird am Analyseergebnis zwischengespeichert (die 3D-Ansicht fragt bei jedem Zeichnen)."""
+    if getattr(res, "long", None) is not None:                   # lange Aufnahme: blockweise schon berechnet
+        return res.long.baselines
     ann = res.df_annotations.sort_values("beat_id").reset_index(drop=True)
     key = (id(res.df_analysis), id(res.df_annotations), len(ann))
     hit = getattr(res, "_vcg_baselines", None)
@@ -201,7 +205,7 @@ def beat_baselines(res: AnalysisResult) -> pd.DataFrame:
     prev_off = np.r_[np.nan, _marks(ann, "t_T_off")[:-1]][:n]
     for i, w in enumerate(_baseline_windows(d, t, V, q_on, prev_off)):
         if w is not None:
-            own[i], kind[i] = V[np.searchsorted(t, w[0]):np.searchsorted(t, w[1])].mean(axis=0), w[2]
+            own[i], kind[i] = V[np.searchsorted(t, w[0] - EDGE_S):np.searchsorted(t, w[1] - EDGE_S)].mean(axis=0), w[2]
     tr = ann["t_R_peak+"].to_numpy(float)
     out, src = own.copy(), np.where(np.isfinite(own[:, 0]), 0, -1)
     valid = np.flatnonzero(src == 0)
@@ -288,6 +292,8 @@ def compute_vcg_table(res: AnalysisResult) -> pd.DataFrame:
     ``VM_*``/``VD_*``-Spalten von vcgsuite.
 
     Merkmale rechnen auf dem Geometriesignal (``geometry_frame``), die Wellengrenzen kommen aus der Annotation."""
+    if getattr(res, "long", None) is not None:                   # lange Aufnahme: blockweise schon berechnet
+        return res.long.table
     d, ann, dr = res.df_analysis, res.df_annotations, res.df_r
     full = _loop_features(geometry_frame(d), ann, dr)
     by_id = lambda frame: frame.drop_duplicates("beat_id").set_index("beat_id")

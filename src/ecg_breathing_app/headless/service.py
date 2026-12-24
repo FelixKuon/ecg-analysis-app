@@ -78,6 +78,7 @@ class Service:
         self.settings = settings or Settings()
         self._ids: dict = {}                                       # Pfad -> Kuerzel, bleibt fuer die Laufzeit gleich
         self._done: OrderedDict = OrderedDict()                    # (Pfad, Aenderungszeit) -> [Ergebnis, VCG-Tabelle oder None]
+        self._info: dict = {}                                      # (Pfad, Aenderungszeit) -> FileInfo
         self._lock = threading.RLock()
 
     # ── Aufnahmen ─────────────────────────────────────────────────────────
@@ -115,7 +116,9 @@ class Service:
                 if self.show_names:
                     row["file"] = str(p.relative_to(self.root))
                 try:
-                    info = inspect_file(p, fs=self.settings.load.fs)
+                    key = (p, p.stat().st_mtime_ns)               # 24-h-Dateien zu lesen dauert Sekunden: merken
+                    info = self._info.get(key) or inspect_file(p, fs=self.settings.load.fs)
+                    self._info[key] = info
                     row.update(format=info.mode, duration_s=info.duration_s, fs_hz=info.fs)
                 except RecordingError as e:
                     row["error"] = self._clean(e, p)

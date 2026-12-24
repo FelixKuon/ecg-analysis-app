@@ -8,7 +8,7 @@ import pytest
 
 from ecg_breathing_app.core.pipeline import Analysis
 from ecg_breathing_app.core.settings import Settings
-from ecg_breathing_app.core.vcg import GROUPS, PARAM_BY_KEY, PARAMS, beat_baselines, compute_vcg_table, vector_features, window_summary
+from ecg_breathing_app.core.vcg import EDGE_S, GROUPS, PARAM_BY_KEY, PARAMS, beat_baselines, compute_vcg_table, vector_features, window_summary
 from ecg_breathing_app.i18n import _load
 from ecg_breathing_app.plots.vcg import assign_slots, vcg_timeseries_figure
 
@@ -85,7 +85,7 @@ def test_vg_equals_vector_sum_of_area_vectors_from_baseline_d(res, table):
     t, xyz = _geo(res); b = _d_baseline_by_hand(res, 10)
 
     def area(a, c):
-        i, j = np.searchsorted(t, a), np.searchsorted(t, c, side="right")
+        i, j = np.searchsorted(t, a - EDGE_S), np.searchsorted(t, c + EDGE_S, side="right")
         return np.array([_trapz(xyz[i:j, k] - b[k], t[i:j]) for k in range(3)])
 
     expect = np.linalg.norm(area(r["t_Q_on"], r["t_S_off"]) + area(r["t_T_on"], r["t_T_off"]))
@@ -193,7 +193,7 @@ def test_vector_features_match_hand_calculation(res, table):
     ann = res.df_annotations
     t, V = _geo(res)
     r = ann.sort_values("beat_id").reset_index(drop=True).iloc[12]
-    sl = lambda a, b: slice(np.searchsorted(t, a), np.searchsorted(t, b, side="right"))
+    sl = lambda a, b: slice(np.searchsorted(t, a - EDGE_S), np.searchsorted(t, b + EDGE_S, side="right"))
     base = _d_baseline_by_hand(res, 12)                                                             # Grundlinie D
     seg = {"P": (r.t_P_on, r.t_P_off), "QRS": (r.t_Q_on, r.t_S_off), "T": (r.t_T_on, r.t_T_off)}
     rel = {k: V[sl(*v)] - base for k, v in seg.items()}

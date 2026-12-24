@@ -6,6 +6,7 @@ from plotly.subplots import make_subplots
 from vcgsuite.viz.vcg_annotated import GT_MARKERS, MARKER_SEGMENT, SEGMENT_EDGES
 
 from ..core.artifacts import KIND_NAMES
+from ..core.loading import sample_range
 from ..core.pipeline import AnalysisResult
 from ..i18n import tr
 from ..themes import Theme, apply_theme
@@ -17,7 +18,7 @@ RAW_LEADS = ("ECG", "V_IS", "V_ES", "V_AS", "I", "II", "V1", "V2", "V3", "V4", "
 
 def available_signals(res: AnalysisResult) -> list:
     """Gefilterte Rohkanaele (EASI: V_IS/V_ES/V_AS, 12-Kanal: I, II, V1-V6), dann VCG-Kanaele."""
-    cols = set(res.df_analysis.columns)
+    cols = set(res.signal_columns)
     return [c for c in RAW_LEADS if c in cols] + [c for c in SIGNALS if c in cols]
 
 
@@ -25,7 +26,7 @@ def _nan_joined(t, y, spans):
     """Ein Linienzug aus mehreren Zeitspannen, durch NaN getrennt (ein Trace statt hunderter)."""
     xs, ys = [], []
     for a, b in spans:
-        i, j = np.searchsorted(t, a), np.searchsorted(t, b, side="right")
+        i, j = sample_range(t, a, b)
         if j - i >= 2:
             xs += [t[i:j], [np.nan]]
             ys += [y[i:j], [np.nan]]
@@ -38,10 +39,9 @@ def signal_figure(res: AnalysisResult, theme: Theme, signal_col: str = "X", t0=N
                   beat_id: int | None = None, waves=("P", "QRS", "T", "PQ", "ST"),
                   show_markers: bool = True) -> go.Figure:
     """Signal mit farbig markierten Wellen (P, QRS, T, PQ-, ST-Strecke) und Fiducial-Punkten."""
-    df, ann = res.df_analysis, res.df_annotations
-    if signal_col not in df.columns:
+    ann = res.df_annotations
+    if signal_col not in res.signal_columns:
         raise PlotError(f"Signal {signal_col!r} nicht vorhanden (verfuegbar: {', '.join(available_signals(res))}).")
-    t_all = df["Time"].to_numpy(float)
     if beat_id is not None:
         row = ann[ann["beat_id"] == beat_id]
         if row.empty:
@@ -52,7 +52,9 @@ def signal_figure(res: AnalysisResult, theme: Theme, signal_col: str = "X", t0=N
         if not np.isfinite(lo) or not np.isfinite(hi):
             raise PlotError(f"Schlag {beat_id} hat keine vollstaendige Annotation.")
         t0, t1 = lo, hi
-    lo, hi = window_or_all(t_all, t0, t1)
+    lo, hi = window_or_all(res.signal_span, t0, t1)
+    df = res.signal_between(lo, hi)
+    t_all = df["Time"].to_numpy(float)
     m = (t_all >= lo) & (t_all <= hi)
     if m.sum() < 2:
         raise PlotError("Im Zeitfenster liegen keine Messwerte.")
@@ -104,14 +106,16 @@ def rpeak_figure(res: AnalysisResult, theme: Theme, t0=None, t1=None, window: tu
     Alle Schlag-Punkte tragen ``meta='beat_click'``: ein Klick markiert/gibt frei (siehe GUI). Symbole:
     ✕ automatisch markiert, ◆ manuell markiert, ○ manuell freigegeben. Gepunktet: Erwartung des Atemphasen-Vergleichs.
     """
-    df, rr_raw, rr = res.df_analysis, res.df_rr_raw, res.df_rr
+    rr_raw, rr = res.df_rr_raw, res.df_rr
+    cols = res.signal_columns
     # Erkennungssignal: |A| des Herzvektors; Einkanal: das gefilterte EKG selbst
-    sig = "A_abs" if "A_abs" in df.columns else ("ECG" if "ECG" in df.columns else None)
+    sig = "A_abs" if "A_abs" in cols else ("ECG" if "ECG" in cols else None)
     if sig is None:
         raise PlotError("A_abs fehlt (Kinematik nicht berechnet).")
     sig_name = "|A|" if sig == "A_abs" else tr("plot.rpeak.ecg")
+    lo, hi = window_or_all(res.signal_span, t0, t1)
+    df = res.signal_between(lo, hi)
     t = df["Time"].to_numpy(float)
-    lo, hi = window_or_all(t, t0, t1)
     m = (t >= lo) & (t <= hi)
     if m.sum() < 2:
         raise PlotError("Im Zeitfenster liegen keine Messwerte.")

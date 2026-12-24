@@ -32,6 +32,8 @@ from .settings import EDR_CHANNELS, EdrSettings
 
 WAVELET = "cmor2.5-1.5"        # wie vcgsuite._compute_cwt (Vergleichstest in tests/test_edr.py)
 ADAPT_ORDER = 2                # Butterworth-Ordnung des HF-angepassten Atembands (weiche Flanken, siehe Moduldoku)
+POWER_FLOAT64_MAX = 10_000_000 # Werte im Scalogramm, ab denen es einfach genau gespeichert wird (etwa 4 h)
+RIDGE_CHUNK = 20_000           # Zeitpunkte je Schritt der Ridge-Suche (Speicher)
 HR_TRACK_S = 60.0              # Herzfrequenz fuer das Atemband: gleitender Median der RR in diesem Fenster
 CWT_FMAX_CAP = 1.0             # Hz: bis hierhin wird der Wavelet-Bereich bei hoher HF erweitert (HF/2,5)
 
@@ -209,16 +211,6 @@ def build_edr(df_rr: pd.DataFrame, es: EdrSettings) -> EdrSignal:
 
 # ── Wavelet + Ridge ───────────────────────────────────────────────────────
 
-def _gate(ridge: np.ndarray, power: np.ndarray, min_snr: float) -> np.ndarray:
-    """``power`` = nur die Zeilen des Ridge-Bands."""
-    if min_snr <= 0:
-        return ridge
-    snr = power.max(axis=0) / np.maximum(np.median(power, axis=0), 1e-30)
-    out = ridge.copy()
-    out[snr < min_snr] = np.nan
-    return out
-
-
 def compute_scalogram(edr: EdrSignal) -> Scalogram:
     """Morlet-CWT (wie vcgsuite) + Ridge = Argmax je Zeitpunkt, mit Savitzky-Golay geglaettet.
 
@@ -236,20 +228,28 @@ def compute_scalogram(edr: EdrSignal) -> Scalogram:
             rmax = max(rmax, min(fmax, need))
     freqs = np.linspace(es.cwt_fmin, fmax, es.cwt_nscales)
     scales = pywt.central_frequency(WAVELET) * edr.fs / freqs
-    coeffs, _ = pywt.cwt(edr.signal - edr.signal.mean(), scales, WAVELET, sampling_period=1.0 / edr.fs,
-                        method="fft")            # gleich bis auf Rundung (1e-14), aber mehrfach schneller
-    power = np.abs(coeffs) ** 2
-    hr_band, seen = None, power
-    if adaptive:                                  # Bild bleibt ungewichtet, nur der Ridge sieht das Atemband
-        seen = power * hr_weight(freqs, edr.hr, es)
-        hr_band = hr_band_hz(edr.hr, es)
+    x = edr.signal - edr.signal.mean()
+    # lange Aufnahmen: Skala fuer Skala und einfach genau (24 h: 0,2 statt mehrerer GB)
+    big = len(freqs) * len(x) > POWER_FLOAT64_MAX
+    power = np.empty((len(freqs), len(x)), np.float32 if big else float)
+    for i in range(0, len(freqs), 8):             # "fft" ist gleich bis auf Rundung (1e-14), aber mehrfach schneller
+        coeffs, _ = pywt.cwt(x, scales[i:i + 8], WAVELET, sampling_period=1.0 / edr.fs, method="fft")
+        power[i:i + 8] = np.abs(coeffs) ** 2
+    hr_band = hr_band_hz(edr.hr, es) if adaptive else None
     band = (freqs >= es.ridge_fmin) & (freqs <= rmax)
-    pb = seen[band]
-    ridge = freqs[band][pb.argmax(axis=0)]
+    ridge, snr = np.empty(len(x)), np.empty(len(x))
+    for a in range(0, len(x), RIDGE_CHUNK):       # Bild bleibt ungewichtet, nur der Ridge sieht das Atemband
+        part = slice(a, a + RIDGE_CHUNK)
+        pb = power[band, part]
+        if adaptive:
+            pb = pb * hr_weight(freqs[band], edr.hr[part], es)
+        ridge[part] = freqs[band][pb.argmax(axis=0)]
+        snr[part] = pb.max(axis=0) / np.maximum(np.median(pb, axis=0), 1e-30)
     wl = min(51, len(ridge) - (1 - len(ridge) % 2))
     if wl >= 5:
         ridge = savgol_filter(ridge, window_length=wl, polyorder=1)
-    ridge = _gate(ridge, pb, es.ridge_min_snr)
+    if es.ridge_min_snr > 0:                      # Ridge verwerfen, wo sich keine Spitze abhebt
+        ridge = np.where(snr < es.ridge_min_snr, np.nan, ridge)
     edge = int(es.ridge_edge_s * edr.fs)
     if edge > 0:                                  # CWT-Randeffekt: Anfang/Ende sind nicht belastbar
         ridge = ridge.copy()

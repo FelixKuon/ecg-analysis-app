@@ -25,6 +25,12 @@ FS_RANGE = (50.0, 2000.0)                        # plausible EKG-Abtastraten [Hz
 GAP_TOLERANCE = 0.5                              # Abweichung eines Zeitschritts vom Median (Anteil), ab der er Luecke ist
 
 
+def sample_range(t: np.ndarray, a: float, b: float) -> tuple:
+    """Bereich ``[i, j)`` der Abtastpunkte mit ``a <= t <= b``. Marken liegen oft genau auf einem Abtastpunkt; 1 µs Toleranz, damit nicht der
+    Rundungsfehler der Zeit entscheidet, ob er dazugehoert."""
+    return int(np.searchsorted(t, a - 1e-6)), int(np.searchsorted(t, b + 1e-6, side="right"))
+
+
 class RecordingError(Exception):
     """Datei nicht lesbar / nicht unterstuetztes Format. Meldung ist fuer Anwender gedacht."""
 

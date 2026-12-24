@@ -10,6 +10,7 @@ import numpy as np
 import plotly.graph_objects as go
 from vcgsuite.viz.vcg_annotated import GT_MARKERS, MARKER_SEGMENT, SEGMENT_EDGES
 
+from ..core.loading import sample_range
 from ..core.pipeline import AnalysisResult
 from ..core.vcg import beat_baselines, geo_xyz
 from ..i18n import tr
@@ -33,13 +34,14 @@ def _col(ann, name):
     return ann[f"t_{name}"].to_numpy(float) if f"t_{name}" in ann else np.full(len(ann), np.nan)
 
 
-def _xyz(res: AnalysisResult):
+def _xyz(res: AnalysisResult, rows=None):
     """Geometriesignal (0,5 Hz, vcgsuite 0.2.0), dasselbe wie fuer die Grundlinie D und die VCG-Kennzahlen."""
-    return geo_xyz(res.df_analysis)
+    t = [r["t_R_peak+"] for r in rows or [] if np.isfinite(r["t_R_peak+"])]
+    return geo_xyz(res.signal_between(min(t) - 1.0, max(t) + 1.0) if t else res.signal_between(*res.signal_span))
 
 
 def _slice(t, xyz, a, b):
-    i, j = np.searchsorted(t, a), np.searchsorted(t, b, side="right")
+    i, j = sample_range(t, a, b)
     return xyz[i:j] if j - i >= 2 else np.empty((0, 3))
 
 
@@ -62,8 +64,7 @@ def _beat_rows(res, mode, beat_id, window, max_beats):
         if r.empty:
             raise PlotError(tr("plot.vcg.no_beat", n=beat_id, max=int(ann["beat_id"].max())))
         return [r.iloc[0]]
-    t = res.df_analysis["Time"].to_numpy(float)
-    lo, hi = window_or_all(t, *(window or (None, None)))
+    lo, hi = window_or_all(res.signal_span, *(window or (None, None)))
     sel = ann[(ann["t_R_peak+"] >= lo) & (ann["t_R_peak+"] <= hi)]
     if sel.empty:
         raise PlotError(tr("plot.vcg.no_beats_in_window"))
@@ -75,7 +76,7 @@ def _beat_rows(res, mode, beat_id, window, max_beats):
 
 def _median_beat(res, rows) -> dict:
     """Median ueber alle Schlaege, auf die R-Zacke ausgerichtet; Fiducials = Median der Abstaende zur R-Zacke."""
-    t, xyz = _xyz(res)
+    t, xyz = _xyz(res, rows)
     fs = 1.0 / float(np.median(np.diff(t)))
     grid = np.arange(-0.30, 0.60, 1.0 / fs)
     stack = []
@@ -99,9 +100,9 @@ def _mean_beat_curves(mb) -> dict:
     out = {}
     for wave, (s, e) in SEGMENT_EDGES.items():
         if s in mb["off"] and e in mb["off"] and mb["off"][e] > mb["off"][s]:
-            m = (mb["grid"] >= mb["off"][s]) & (mb["grid"] <= mb["off"][e])
-            if m.sum() >= 2:
-                out[wave] = (mb["xyz"][m], mb["grid"][m])
+            i, j = sample_range(mb["grid"], mb["off"][s], mb["off"][e])
+            if j - i >= 2:
+                out[wave] = (mb["xyz"][i:j], mb["grid"][i:j])
     return out
 
 
@@ -154,8 +155,8 @@ def vcg_loop_figure(res: AnalysisResult, theme: Theme, mode: str = "single", bea
         raise PlotError(f"Unbekannte Kamera {camera!r} ({', '.join(CAMERAS)}).")
     if vectors not in VECTORS:
         raise PlotError(f"Unbekannter Vektortyp {vectors!r} ({', '.join(VECTORS)}).")
-    t, xyz = _xyz(res)
     rows = _beat_rows(res, mode, beat_id, window, max_beats)
+    t, xyz = _xyz(res, rows)
     note = ""
     base = None
     if mode == "mean":

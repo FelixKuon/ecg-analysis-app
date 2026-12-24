@@ -6,6 +6,8 @@ Desktop-App `ecg-breathing-app`. Spezifikation in `docs/SPEC.md` **zuerst lesen*
   Laufzeit linear), die Bibliothek wird hier nicht veraendert.
   Eigene Logik gehoert nach `src/ecg_breathing_app/core/`.
 - Schichten strikt: `core`, `plots`, `themes` und `headless` importieren **kein** Qt. Nur `gui` darf PySide6.
+- **Signal nie direkt aus `res.df_analysis`** lesen (bei langen Aufnahmen `None`), sondern `res.signal_between(t0, t1)`, `res.signal_columns`,
+  `res.signal_span`; Wellenabschnitte mit `core.loading.sample_range`.
 - `headless/` (Kommandozeile, MCP-Server): kein Qt, rechnet nur ueber `core`; Antworten nie mit Dateinamen, Pfaden oder Rohsignal
   (Tests in `tests/test_headless.py`), nichts auf stdout drucken.
 - Alle Oberflaechentexte ueber `i18n.tr("schluessel")`, nie Klartext im GUI-Code.
