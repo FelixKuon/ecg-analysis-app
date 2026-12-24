@@ -11,18 +11,21 @@ from ..core.hrv import HrvResult
 from ..core.protocol import Protocol
 from ..i18n import tr
 from ..themes import Theme, apply_theme
-from ._common import freq_factor, kubios_xy, make_time_selectable, shade_window
+from ._common import add_marks, freq_factor, h_line, kubios_xy, make_time_selectable, shade_window, v_band, v_line
+from .thin import add_heat, add_line, add_points, add_series
 from .hrv import add_poincare, add_psd
 
 CHANNEL_KEYS = ("RR_derived", "Rpeak_r", "Rpeak_ca", "QRS_amp")      # Zeichenreihenfolge; gezeigt wird, was da ist
 
 
-def _heat(P: np.ndarray, power_scale: str):
+PERCENTILE_COLS = 20_000        # Farbgrenzen des Scalogramms: ab hier (80 min bei 4 Hz) nur aus jeder k-ten Spalte schaetzen
+
+
+def _heat(p_max: float, power_scale: str):
+    """(Umrechnung der Leistung fuer die Heatmap, zmin, zmax), bezogen auf das Maximum ``p_max``."""
     if power_scale == "log":
-        z = 10 * np.log10(np.maximum(P / P.max(), 1e-6))
-        return np.maximum(z, -30), -30, 0
-    z = P / P.max()
-    return z, 0, 1
+        return lambda P: np.maximum(10 * np.log10(np.maximum(P / p_max, 1e-6)), -30), -30, 0
+    return lambda P: P / p_max, 0, 1
 
 
 def _overlay_protocol_and_kubios(fig, row, col, protocol, kubios, theme, factor_bpm):
@@ -34,8 +37,8 @@ def _overlay_protocol_and_kubios(fig, row, col, protocol, kubios, theme, factor_
                       row=row, col=col)
     kx = kubios_xy(kubios)
     if kx is not None:
-        fig.add_trace(go.Scatter(x=kx[0], y=kx[1] * factor_bpm, mode="lines", name=tr("plot.kubios"),
-                                 line=dict(color=theme.kubios, width=2)), row=row, col=col)
+        add_line(fig, kx[0], kx[1] * factor_bpm, dict(row=row, col=col), mode="lines", name=tr("plot.kubios"),
+                 line=dict(color=theme.kubios, width=2))
 
 
 def comparison_figure(comp: Comparison, theme: Theme, protocol: Protocol | None = None,
@@ -50,12 +53,12 @@ def comparison_figure(comp: Comparison, theme: Theme, protocol: Protocol | None 
     for row, ch in ((1, "RR_derived"), (2, comp.ref_channel)):
         s = comp.channels[ch]
         m = s.f <= 0.5
-        z, zmin, zmax = _heat(s.P[m], power_scale)
-        fig.add_trace(go.Heatmap(x=s.t, y=s.f[m] * 60, z=z, zmin=zmin, zmax=zmax, colorscale=theme.colorscale,
-                                 showscale=False, hovertemplate="t=%{x:.0f} s<br>%{y:.1f}/min<extra></extra>"),
-                      row=row, col=1)
-        fig.add_trace(go.Scatter(x=s.t, y=s.ridge * 60, mode="markers", showlegend=False,
-                                 marker=dict(size=3, color=theme.ridge), hoverinfo="skip"), row=row, col=1)
+        P = s.P[:int(np.count_nonzero(m))]                    # f aufsteigend: Ausschnitt ohne Kopie
+        scale, zmin, zmax = _heat(P.max(), power_scale)
+        add_heat(fig, s.t, s.f[m] * 60, P, dict(row=row, col=1), scale=scale, zmin=zmin, zmax=zmax, colorscale=theme.colorscale,
+                 showscale=False, hovertemplate="t=%{x:.0f} s<br>%{y:.1f}/min<extra></extra>")
+        add_series(fig, s.t, s.ridge * 60, dict(row=row, col=1), showlegend=False,
+                   marker=dict(size=3, color=theme.ridge), hoverinfo="skip")
         fig.update_yaxes(title_text=tr("plot.axis.rate"), range=[0, 30], row=row, col=1)
     if protocol is not None:
         t, r = protocol.polyline()
@@ -66,18 +69,18 @@ def comparison_figure(comp: Comparison, theme: Theme, protocol: Protocol | None 
     _overlay_protocol_and_kubios(fig, 3, 1, protocol, kubios, theme, 1.0)
     for ch in (c for c in CHANNEL_KEYS if c in comp.channels):
         s = comp.channels[ch]
-        fig.add_trace(go.Scatter(x=s.t, y=s.ridge * 60, mode="markers", name=tr(f"ch.{ch}"),
-                                 marker=dict(size=4, color=theme.channel_color(ch),
-                                             symbol={"solid": "circle", "dash": "square", "dot": "diamond"}[theme.channel_dash(ch)]),
-                                 hovertemplate="t=%{x:.0f} s<br>%{y:.1f}/min<extra></extra>"), row=3, col=1)
+        add_series(fig, s.t, s.ridge * 60, dict(row=3, col=1), name=tr(f"ch.{ch}"),
+                   marker=dict(size=4, color=theme.channel_color(ch),
+                               symbol={"solid": "circle", "dash": "square", "dot": "diamond"}[theme.channel_dash(ch)]),
+                   hovertemplate="t=%{x:.0f} s<br>%{y:.1f}/min<extra></extra>")
     fig.update_yaxes(title_text=tr("plot.axis.rate"), range=[0, 30], row=3, col=1)
     # d) Schmalband
     nb = comp.narrowband_rr
-    fig.add_trace(go.Scatter(x=nb.t, y=nb.amp, mode="lines", name=tr("plot.cmp.amp"), customdata=nb.snr,
-                             line=dict(color=theme.channel_color("RR_derived"), width=2.5),
-                             hovertemplate="t=%{x:.0f} s<br>%{y:.1f} ms<br>SNR %{customdata:.1f}<extra></extra>"), row=4, col=1)
-    fig.add_trace(go.Scatter(x=nb.t, y=nb.noise, mode="lines", name=tr("plot.cmp.noise"),
-                             line=dict(color=theme.channel_color("RR_derived"), width=1.5, dash="dot")), row=4, col=1)
+    add_line(fig, nb.t, nb.amp, dict(row=4, col=1), extra=lambda i: dict(customdata=nb.snr[i]), mode="lines", name=tr("plot.cmp.amp"),
+             line=dict(color=theme.channel_color("RR_derived"), width=2.5),
+             hovertemplate="t=%{x:.0f} s<br>%{y:.1f} ms<br>SNR %{customdata:.1f}<extra></extra>")
+    add_line(fig, nb.t, nb.noise, dict(row=4, col=1), mode="lines", name=tr("plot.cmp.noise"),
+             line=dict(color=theme.channel_color("RR_derived"), width=1.5, dash="dot"))
     fig.update_yaxes(title_text=tr("plot.axis.rr_amp_ms"), rangemode="tozero", row=4, col=1)
     fig.update_xaxes(title_text=tr("plot.axis.time"), row=4, col=1)
     shade_window(fig, window, theme, rows=[1, 2, 3, 4])
@@ -108,41 +111,41 @@ def edr_dashboard(df_rr: pd.DataFrame, edr: EdrSignal, scalo: Scalogram, window:
                         row_heights=[0.25, 0.42, 0.33], vertical_spacing=0.13, horizontal_spacing=0.22)
     tt = df_rr["Time"].to_numpy(float)
     rr_ms = df_rr["RR_interval"].to_numpy(float) * 1000
-    fig.add_trace(go.Scatter(x=tt, y=rr_ms, mode="lines", line=dict(color=theme.neutral, width=1), showlegend=False,
-                             hoverinfo="skip"), row=1, col=1, secondary_y=False)
+    left = dict(row=1, col=1, secondary_y=False)
+    add_line(fig, tt, rr_ms, left, mode="lines", line=dict(color=theme.neutral, width=1), showlegend=False, hoverinfo="skip")
     w = (tt >= t0) & (tt <= t1)
-    fig.add_trace(go.Scatter(x=tt[w], y=rr_ms[w], mode="lines+markers", name=tr("plot.dash.rr_window"),
-                             line=dict(color=theme.primary, width=2), marker=dict(size=5),
-                             hovertemplate="t=%{x:.1f} s | RR=%{y:.0f} ms<extra></extra>"), row=1, col=1, secondary_y=False)
+    add_line(fig, tt[w], rr_ms[w], left, mode="lines+markers", name=tr("plot.dash.rr_window"),
+             line=dict(color=theme.primary, width=2), marker=dict(size=5),
+             hovertemplate="t=%{x:.1f} s | RR=%{y:.0f} ms<extra></extra>")
     if artifact_mask is not None and artifact_mask.any():
         a = np.asarray(artifact_mask, bool)
-        fig.add_trace(go.Scatter(x=tt[a], y=rr_ms[a], mode="markers", name=tr("plot.artifact", n=int(a.sum())),
-                                 marker=dict(color=theme.artifact, size=10, symbol="x", line=dict(width=2))),
-                      row=1, col=1, secondary_y=False)
-    fig.add_trace(go.Scatter(x=edr.t, y=edr.signal, mode="lines", name=f"EDR ({tr(f'ch.{ch}')})", opacity=0.75,
-                             line=dict(color=theme.channel_color(ch), width=1.3, dash="dot")), row=1, col=1, secondary_y=True)
-    fig.add_vrect(x0=t0, x1=t1, fillcolor=theme.window_fill, line=dict(color=theme.window_line, dash="dot", width=1.5),
-                  row=1, col=1)
+        add_points(fig, tt[a], rr_ms[a], left, name=tr("plot.artifact", n=int(a.sum())),
+                   marker=dict(color=theme.artifact, size=10, symbol="x", line=dict(width=2)))
+    add_line(fig, edr.t, edr.signal, dict(row=1, col=1, secondary_y=True), mode="lines", name=f"EDR ({tr(f'ch.{ch}')})", opacity=0.75,
+             line=dict(color=theme.channel_color(ch), width=1.3, dash="dot"))
+    ax_tacho, ax_scalo, ax_psd = ("x", "y"), ("x2", "y3"), ("x3", "y4")      # y2: EDR-Achse rechts im Tachogramm
+    marks = [v_band(ax_tacho, t0, t1, theme.window_fill, dict(color=theme.window_line, dash="dot", width=1.5)),
+             v_band(ax_scalo, t0, t1, "rgba(255,255,255,0.10)", dict(color=theme.scalo_text, dash="dot", width=1.2))]
+    labels = []
+    label = lambda text, y, size, color, **at: labels.append(dict(text=text, y=y, xref="x2 domain", yref="y3", showarrow=False,
+                                                                  xanchor="left", font=dict(color=color, size=size), **at))
     # Scalogramm
     P = scalo.power
-    fig.add_trace(go.Heatmap(x=scalo.t, y=scalo.freqs * k, z=P, colorscale=theme.colorscale,
-                             zmin=float(np.percentile(P, 2)), zmax=float(np.percentile(P, 98)),
-                             colorbar=dict(title=tr("plot.dash.power"), len=0.38, y=0.555, x=1.01, tickfont=dict(size=10)),
-                             hovertemplate=f"t=%{{x:.1f}} s | f=%{{y:.3f}} {freq_unit}<extra></extra>"), row=2, col=1)
+    zmin, zmax = np.percentile(P[:, ::-(-P.shape[1] // PERCENTILE_COLS)], [2, 98])
+    row2 = dict(row=2, col=1)
+    add_heat(fig, scalo.t, scalo.freqs * k, P, row2, colorscale=theme.colorscale, zmin=float(zmin), zmax=float(zmax),
+             colorbar=dict(title=tr("plot.dash.power"), len=0.38, y=0.555, x=1.01, tickfont=dict(size=10)),
+             hovertemplate=f"t=%{{x:.1f}} s | f=%{{y:.3f}} {freq_unit}<extra></extra>")
     if scalo.band is not None:                     # HF-angepasstes Atemband: Grenzen, ausserhalb gedaempft
         for i, (yb, lab) in enumerate(zip(scalo.band, (tr("plot.dash.band"), None))):
-            fig.add_trace(go.Scatter(x=scalo.t, y=yb * k, mode="lines", name=lab, showlegend=i == 0,
-                                     legendgroup="hr_band", line=dict(color=theme.scalo_text, width=1.2, dash="dot"),
-                                     hovertemplate=f"t=%{{x:.1f}} s | %{{y:.3f}} {freq_unit}<extra>{tr('plot.dash.band')}</extra>"),
-                          row=2, col=1)
-    fig.add_trace(go.Scatter(x=scalo.t, y=scalo.ridge * k, mode="lines", name=tr("plot.dash.ridge"),
-                             line=dict(color=theme.ridge, width=2)), row=2, col=1)
+            add_line(fig, scalo.t, yb * k, row2, mode="lines", name=lab, showlegend=i == 0,
+                     legendgroup="hr_band", line=dict(color=theme.scalo_text, width=1.2, dash="dot"),
+                     hovertemplate=f"t=%{{x:.1f}} s | %{{y:.3f}} {freq_unit}<extra>{tr('plot.dash.band')}</extra>")
+    add_line(fig, scalo.t, scalo.ridge * k, row2, mode="lines", name=tr("plot.dash.ridge"), line=dict(color=theme.ridge, width=2))
     _overlay_protocol_and_kubios(fig, 2, 1, protocol, kubios, theme, 1.0 if freq_unit == "bpm" else 1 / 60.0)
-    fig.add_vrect(x0=t0, x1=t1, fillcolor="rgba(255,255,255,0.10)", line=dict(color=theme.scalo_text, dash="dot", width=1.2),
-                  row=2, col=1)
     for f_mark, lab in ((0.05, "0.05 Hz"), (0.15, "LF | HF"), (0.40, "0.4 Hz")):
-        fig.add_hline(y=f_mark * k, line_dash="dash", line_color=theme.scalo_text, line_width=0.8, annotation_text=lab,
-                      annotation_font=dict(color=theme.scalo_text, size=9), annotation_position="right", row=2, col=1)
+        marks.append(h_line(ax_scalo, f_mark * k, dict(color=theme.scalo_text, dash="dash", width=0.8)))
+        label(lab, f_mark * k, 9, theme.scalo_text, x=1, yanchor="middle")
     if rate is not None and rate.cca is not None:   # Kombination (CCA) ueber dem Analysefenster
         y = rate.cca.rpm / 60.0 * k
         fig.add_trace(go.Scatter(x=[t0, t1], y=[y, y], mode="lines", name=tr("plot.dash.cca"),
@@ -154,14 +157,15 @@ def edr_dashboard(df_rr: pd.DataFrame, edr: EdrSignal, scalo: Scalogram, window:
         if rate is not None and rate.used is not None:
             ok = tr("plot.dash.confirmed") if rate.agree and rate.used in ("cca", "ridge") else ""
             src = f" ({tr(f'plot.dash.src.{rate.used}')}{ok})"
-        fig.add_hline(y=summary.f_resp * k, line_color=theme.ridge, line_width=1.5,
-                      annotation_text=f"⌀ {summary.rpm:.1f}/min{src}", annotation_font=dict(color=theme.ridge, size=10),
-                      annotation_position="top left", row=2, col=1)        # in der Flaeche: links lag sie auf den Achsenziffern
+        marks.append(h_line(ax_scalo, summary.f_resp * k, dict(color=theme.ridge, width=1.5)))
+        label(f"⌀ {summary.rpm:.1f}/min{src}", summary.f_resp * k, 10, theme.ridge, x=0, yanchor="bottom")
+        # links ueber der Linie, in der Flaeche: aussen lag sie auf den Achsenziffern
     # PSD | Poincare
     add_psd(fig, hrv, theme, row=3, col=1)
     if summary.f_resp:
-        fig.add_vline(x=summary.f_resp, line_dash="dash", line_color=theme.ridge, row=3, col=1)
+        marks.append(v_line(ax_psd, summary.f_resp, dict(color=theme.ridge, dash="dash")))
     add_poincare(fig, hrv, theme, row=3, col=2)
+    add_marks(fig, marks, labels)
     fig.update_yaxes(title_text=tr("plot.axis.rr_ms"), row=1, col=1, secondary_y=False)
     fig.update_yaxes(title_text=tr("plot.axis.edr"), showgrid=False, row=1, col=1, secondary_y=True)
     fig.update_yaxes(title_text=tr(f"plot.axis.freq_{freq_unit.lower()}"), range=[0.01 * k, max(0.5, float(scalo.freqs[-1])) * k],

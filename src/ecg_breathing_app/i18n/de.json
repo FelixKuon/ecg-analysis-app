@@ -507,6 +507,7 @@
   "gui.kpi.beats": "Schläge",
   "gui.kpi.beats.tip": "Anzahl der Herzschläge im Analysefenster.",
   "gui.webgl_missing": "3D-Ansicht nicht verfügbar: WebGL wird auf diesem Rechner nicht unterstützt.",
+  "gui.plot.thinned": "Übersicht: nicht alle Punkte gezeigt – beim Hineinzoomen erscheinen alle",
   "gui.kpi.unit.per_min": "/min",
   "gui.kpi.unit.ms": "ms",
   "gui.menu.recent": "Zuletzt geöffnet",

@@ -8,6 +8,7 @@ from scipy.stats import norm
 from ..core.hrv import BANDS_HZ, HrvResult
 from ..i18n import tr
 from ..themes import Theme, apply_theme
+from .thin import add_cloud
 
 
 # ── Bausteine (fuer eigenstaendige Figuren und fuers Dashboard) ───────────
@@ -41,9 +42,8 @@ def add_poincare(fig: go.Figure, hrv: HrvResult, theme: Theme, row=None, col=Non
     x_all, y_all = hrv.rr_ms[:-1][pairs], hrv.rr_ms[1:][pairs]
     mean = float(np.mean(rr))
     x, y = x_all - mean, y_all - mean
-    fig.add_trace(go.Scatter(x=x, y=y, mode="markers", name=tr("plot.poincare"),
-                             marker=dict(color=theme.primary, size=6, opacity=0.55),
-                             hovertemplate="RRn=%{x:.0f}<br>RRn+1=%{y:.0f}<extra></extra>"), **kw)
+    add_cloud(fig, x, y, kw, name=tr("plot.poincare"), marker=dict(color=theme.primary, size=6, opacity=0.55),
+              hovertemplate="RRn=%{x:.0f}<br>RRn+1=%{y:.0f}<extra></extra>")
     lim = float(np.max(np.abs(np.r_[x, y]))) * 1.15
     fig.add_trace(go.Scatter(x=[-lim, lim], y=[-lim, lim], mode="lines", showlegend=False,
                              line=dict(color=theme.neutral, dash="dash", width=1)), **kw)
@@ -107,7 +107,9 @@ def ans_balance_figure(hrv: HrvResult, theme: Theme, stacked: bool = False) -> g
            (cells[1], "SNS", hrv.sns_index, hrv.sns_zs, ["Mean HR", "Stress Index", "SD2"], theme.sns)]
     for (row, col), name, idx, zs, labels, color in cfg:
         grad = [[0, theme.sns], [0.5, theme.background], [1, theme.pns]]
-        fig.add_trace(go.Heatmap(x=x, y=np.linspace(0, y_max, 60), z=np.tile(x, (60, 1)), colorscale=grad, opacity=0.28,
+        # eine Zeile, y als Kanten (Verlauf nur in x); 60 gleiche Zeilen machten die Seite 25-mal so gross
+        edge = y_max / 118
+        fig.add_trace(go.Heatmap(x=x, y=[-edge, y_max + edge], z=x[None].astype(np.float32), colorscale=grad, opacity=0.28,
                                  showscale=False, zmin=zmin, zmax=zmax, hoverinfo="skip"), row=row, col=col)
         fig.add_trace(go.Scatter(x=x, y=y_norm, mode="lines", line=dict(color=theme.neutral, width=2),
                                  showlegend=False, hoverinfo="skip"), row=row, col=col)

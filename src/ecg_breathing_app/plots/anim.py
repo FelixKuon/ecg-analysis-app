@@ -6,6 +6,8 @@ Figuren mit ``layout.meta["anim"]`` (siehe ``plots.heartvector``) bekommen diese
 * ``play()``, ``stop()``, ``toggle()`` (gibt den neuen Zustand zurueck), ``playing`` (bool), ``home()``,
   ``view(name)`` (komplexer Zeiger: ``"time"`` / ``"side"``, Kamera dreht animiert).
 
+* ``dispose()``: haelt alles an, bevor dieselbe Seite die naechste Figur zeichnet (``plots.page``).
+
 Regeln aus der Praesentation: Animationsschritte uebernehmen die *aktuelle* Kamera (``updKeep``-Prinzip), damit man waehrend
 Play frei drehen kann; Takt per ``setInterval`` (``requestAnimationFrame`` pausiert in verdeckten Fenstern). Ausserhalb der App
 (Export im Browser, kein ``qt``-Objekt) erscheinen eigene kleine Knoepfe in der Seite.
@@ -151,6 +153,11 @@ ANIM_JS = r"""
 
   window.ecgAnim = {
     kind: A.kind,
+    dispose: function () {                             // naechste Figur in derselben Seite: Takte anhalten, niemanden mehr melden
+      listeners = [];
+      if (S.turn) { clearInterval(S.turn); S.turn = null; }
+      stop();
+    },
     play: play, stop: stop, home: home, view: setView,
     toggle: function () { if (S.playing) stop(); else play(); return S.playing; },
     get playing() { return S.playing; },

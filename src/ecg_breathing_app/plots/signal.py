@@ -9,7 +9,8 @@ from ..core.artifacts import KIND_NAMES
 from ..core.pipeline import AnalysisResult
 from ..i18n import tr
 from ..themes import Theme, apply_theme
-from ._common import PlotError, make_time_selectable, scatter_for, shade_window, window_or_all
+from ._common import PlotError, make_time_selectable, shade_window, window_or_all
+from .thin import add_line, add_points
 
 SIGNALS = ("X", "Y", "Z", "V_abs", "A_abs")
 RAW_LEADS = ("ECG", "V_IS", "V_ES", "V_AS", "I", "II", "V1", "V2", "V3", "V4", "V5", "V6")   # ECG: Einkanal
@@ -61,10 +62,8 @@ def signal_figure(res: AnalysisResult, theme: Theme, signal_col: str = "X", t0=N
     if beat_id is not None:
         a = a[a["beat_id"] == beat_id]
 
-    Sc = scatter_for(len(t))
     fig = go.Figure()
-    fig.add_trace(Sc(x=t, y=y, mode="lines", line=dict(color=theme.neutral, width=2),
-                               name=signal_col, showlegend=False, hoverinfo="skip"))
+    add_line(fig, t, y, mode="lines", line=dict(color=theme.neutral, width=2), name=signal_col, showlegend=False, hoverinfo="skip")
     for wave in waves:
         s_col, e_col = (f"t_{c}" for c in SEGMENT_EDGES[wave])
         if s_col not in a or e_col not in a:
@@ -72,9 +71,8 @@ def signal_figure(res: AnalysisResult, theme: Theme, signal_col: str = "X", t0=N
         spans = [(s, e) for s, e in zip(a[s_col], a[e_col]) if np.isfinite(s) and np.isfinite(e) and e > s]
         x, yy = _nan_joined(t, y, spans)
         if len(x):
-            fig.add_trace(Sc(x=x, y=yy, mode="lines", name=tr(f"wave.{wave}"),
-                                       line=dict(color=theme.wave_color(wave), width=4),
-                                       hovertemplate=f"{wave}<br>%{{x:.3f}} s<extra></extra>"))
+            add_line(fig, x, yy, mode="lines", name=tr(f"wave.{wave}"), line=dict(color=theme.wave_color(wave), width=4),
+                     hovertemplate=f"{wave}<br>%{{x:.3f}} s<extra></extra>")
     if show_markers:
         for wave in ("P", "QRS", "T"):
             if wave not in waves:
@@ -86,11 +84,11 @@ def signal_figure(res: AnalysisResult, theme: Theme, signal_col: str = "X", t0=N
                         if lo <= v <= hi:
                             tt.append(v); lab.append(mk)
             if tt:
-                tt = np.array(tt)
-                fig.add_trace(Sc(x=tt, y=np.interp(tt, t, y), mode="markers", text=lab, showlegend=False,
-                                           marker=dict(size=8, color=theme.wave_color(wave),
-                                                       line=dict(width=1.2, color=theme.text)),
-                                           hovertemplate="%{text}<br>%{x:.3f} s<extra></extra>"))
+                o = np.argsort(tt, kind="stable")          # nach Zeit statt je Marker: Voraussetzung fuers Ausduennen
+                tt, lab = np.array(tt)[o], np.array(lab)[o]
+                add_points(fig, tt, np.interp(tt, t, y), extra=lambda i, lab=lab: dict(text=lab[i]), limit=1500, showlegend=False,
+                           marker=dict(size=8, color=theme.wave_color(wave), line=dict(width=1.2, color=theme.text)),
+                           hovertemplate="%{text}<br>%{x:.3f} s<extra></extra>")
     fig.update_layout(title=tr("plot.signal.title", signal=signal_col, t0=f"{lo:.1f}", t1=f"{hi:.1f}"),
                       xaxis_title=tr("plot.axis.time"), yaxis_title=signal_col, height=420,
                       hovermode="closest", margin=dict(l=60, r=20, t=60, b=50))
@@ -112,8 +110,8 @@ def rpeak_figure(res: AnalysisResult, theme: Theme, t0=None, t1=None, window: tu
     sig_name = "|A|" if sig == "A_abs" else tr("plot.rpeak.ecg")
     t = df["Time"].to_numpy(float)
     lo, hi = window_or_all(t, t0, t1)
-    m = (t >= lo) & (t <= hi)
-    if m.sum() < 2:
+    m = slice(int(np.searchsorted(t, lo)), int(np.searchsorted(t, hi, side="right")))      # Ausschnitt ohne Kopie
+    if m.stop - m.start < 2:
         raise PlotError("Im Zeitfenster liegen keine Messwerte.")
     art = res.artifacts
     n = len(rr_raw)
@@ -140,33 +138,33 @@ def rpeak_figure(res: AnalysisResult, theme: Theme, t0=None, t1=None, window: tu
 
     fig = make_subplots(rows=2, cols=1, shared_xaxes=False, vertical_spacing=0.16, row_heights=[0.5, 0.5],
                         subplot_titles=[tr("plot.rpeak.signal"), tr("plot.rpeak.tacho")])
-    fig.add_trace(scatter_for(int(m.sum()))(x=t[m], y=df[sig].to_numpy(float)[m], mode="lines", name=sig_name,
-                                            line=dict(color=theme.primary, width=1), showlegend=False), row=1, col=1)
+    top, low = dict(row=1, col=1), dict(row=2, col=1)
+    text = lambda which: (lambda i: dict(text=hover(which[i])))     # Hovertexte nur fuer gezeigte Schlaege bauen
+    add_line(fig, t[m], df[sig].to_numpy(float)[m], top, mode="lines", name=sig_name,
+             line=dict(color=theme.primary, width=1), showlegend=False)
     ok1 = inb & ~final
     idx = np.flatnonzero(ok1)
-    fig.add_trace(go.Scatter(x=tb[idx], y=amp[idx], mode="markers", name=tr("plot.rpeak.detected", n=int(ok1.sum())), meta="beat_click",
-                             customdata=idx, text=hover(idx), hovertemplate="%{text}<extra></extra>",
-                             marker=dict(color=theme.wave_qrs, size=8, symbol="triangle-down")), row=1, col=1)
+    add_points(fig, tb[idx], amp[idx], top, extra=lambda i: dict(customdata=idx[i], text=hover(idx[i])),
+               name=tr("plot.rpeak.detected", n=int(ok1.sum())), meta="beat_click", hovertemplate="%{text}<extra></extra>",
+               marker=dict(color=theme.wave_qrs, size=8, symbol="triangle-down"))
     bad = np.flatnonzero(inb & final)
     if len(bad):
-        fig.add_trace(go.Scatter(x=tb[bad], y=amp[bad], mode="markers", name=tr("plot.artifact", n=int((inb & final).sum())), meta="beat_click",
-                                 text=hover(bad), hovertemplate="%{text}<extra></extra>",
-                                 marker=dict(color=theme.artifact, size=11, symbol="x", line=dict(width=2))), row=1, col=1)
+        add_points(fig, tb[bad], amp[bad], top, extra=text(bad), name=tr("plot.artifact", n=int((inb & final).sum())), meta="beat_click",
+                   hovertemplate="%{text}<extra></extra>", marker=dict(color=theme.artifact, size=11, symbol="x", line=dict(width=2)))
 
     corrected = res.settings.artifacts.enabled and res.settings.artifacts.correct
-    fig.add_trace(go.Scatter(x=tb[inb], y=rrms[inb], mode="lines", name=tr("plot.rr.raw"), hoverinfo="skip",
-                             line=dict(color=theme.neutral if corrected else theme.primary, width=1.5)), row=2, col=1)
+    add_line(fig, tb[inb], rrms[inb], low, mode="lines", name=tr("plot.rr.raw"), hoverinfo="skip",
+             line=dict(color=theme.neutral if corrected else theme.primary, width=1.5))
     if art is not None and art.pred is not None:
         e = inb & np.isfinite(art.pred)
-        fig.add_trace(go.Scatter(x=tb[e], y=art.pred[e] * 1000, mode="lines", name=tr("plot.rr.expected"), hoverinfo="skip",
-                                 line=dict(color=theme.ch_rr, width=1.5, dash="dot")), row=2, col=1)
+        add_line(fig, tb[e], art.pred[e] * 1000, low, mode="lines", name=tr("plot.rr.expected"), hoverinfo="skip",
+                 line=dict(color=theme.ch_rr, width=1.5, dash="dot"))
     if corrected:
-        fig.add_trace(go.Scatter(x=tb[inb], y=rr["RR_interval"].to_numpy(float)[inb] * 1000, mode="lines", hoverinfo="skip",
-                                 name=tr("plot.rr.corrected"), line=dict(color=theme.ch_rr, width=2)), row=2, col=1)
+        add_line(fig, tb[inb], rr["RR_interval"].to_numpy(float)[inb] * 1000, low, mode="lines", hoverinfo="skip",
+                 name=tr("plot.rr.corrected"), line=dict(color=theme.ch_rr, width=2))
     good = np.flatnonzero(inb & ~final & ~removed)
-    fig.add_trace(go.Scatter(x=tb[good], y=rrms[good], mode="markers", name=tr("plot.rr.beats"), meta="beat_click",
-                             text=hover(good), hovertemplate="%{text}<extra></extra>",
-                             marker=dict(size=5, color=theme.primary)), row=2, col=1)
+    add_points(fig, tb[good], rrms[good], low, extra=text(good), name=tr("plot.rr.beats"), meta="beat_click",
+               hovertemplate="%{text}<extra></extra>", marker=dict(size=5, color=theme.primary))
     for sel, sym, nm, size, col, lw in (
             (inb & auto_only, "x", tr("plot.rr.auto", n=int((inb & auto_only).sum())), 11, theme.artifact, 2),
             (inb & added, "diamond", tr("plot.rr.manual_add", n=int((inb & added).sum())), 10, theme.artifact, 1),
@@ -174,9 +172,8 @@ def rpeak_figure(res: AnalysisResult, theme: Theme, t0=None, t1=None, window: tu
             (inb & partner, "square-open", tr("plot.rr.partner", n=int((inb & partner).sum())), 10, theme.artifact, 1.5)):
         ix = np.flatnonzero(sel)
         if len(ix):
-            fig.add_trace(go.Scatter(x=tb[ix], y=rrms[ix], mode="markers", name=nm, meta="beat_click", text=hover(ix),
-                                     hovertemplate="%{text}<extra></extra>",
-                                     marker=dict(size=size, color=col, symbol=sym, line=dict(width=lw, color=col))), row=2, col=1)
+            add_points(fig, tb[ix], rrms[ix], low, extra=text(ix), name=nm, meta="beat_click", hovertemplate="%{text}<extra></extra>",
+                       marker=dict(size=size, color=col, symbol=sym, line=dict(width=lw, color=col)))
     fig.update_xaxes(range=[lo, hi])
     fig.update_xaxes(title_text=tr("plot.axis.time"), row=2, col=1)    # oben gleiche Zeitachse; Titel stiess an den Untertitel
     fig.update_yaxes(title_text=sig_name, row=1, col=1)

@@ -217,14 +217,8 @@ def test_png_export(parts, tmp_path):
 
 # ── WebGL-unabhaengig / Zeitauswahl ───────────────────────────────────────
 
-def test_scatter_for_switches_at_limit():
-    from ecg_breathing_app.plots._common import SVG_MAX_POINTS, scatter_for
-    assert scatter_for(1000) is go.Scatter and scatter_for(SVG_MAX_POINTS) is go.Scatter
-    assert scatter_for(SVG_MAX_POINTS + 1) is go.Scattergl
-
-
 def test_default_windows_use_svg_not_webgl(res):
-    for fig in (psig.signal_figure(res, THEMES[0], "X", 0, 8), psig.rpeak_figure(res, THEMES[0])):
+    for fig in (psig.signal_figure(res, THEMES[0], "X", 0, 8), psig.signal_figure(res, THEMES[0], "X", 0, 60), psig.rpeak_figure(res, THEMES[0])):
         assert not any(isinstance(t, go.Scattergl) for t in fig.data)
 
 
