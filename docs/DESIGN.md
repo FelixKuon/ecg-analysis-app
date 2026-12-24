@@ -80,7 +80,7 @@ Hierarchie: Seitentitel 26 px fett, Kennwert 24 px halbfett, Text 13 px, Beschri
   Treffer vorher → nachher, zusätzlich erkannte Schläge mit Zeit); „Übernehmen“ ist der Hauptbutton, „Verwerfen“ daneben.
 - **Plot-Titel nur im Export:** In der Oberfläche keine Titelzeile (Fenster, N, Kanal stehen in Kacheln und Leisten);
   HTML/PNG-Export mit vollem Titel. Was sichtbar bleiben muss (Winkel, Methode, Hinweise), legt die Figur in
-  `layout.meta["gui_title"]` (`gui/plotview.py`).
+  `layout.meta["gui_title"]` (`plots/page.py`).
 
 ## Plots (Theme `standard`)
 

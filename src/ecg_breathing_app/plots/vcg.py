@@ -9,6 +9,7 @@ from ..core.vcg import PARAMS, PARAM_BY_KEY
 from ..i18n import tr
 from ..themes import Theme, apply_theme
 from ._common import PlotError, make_time_selectable, shade_window
+from .thin import add_line, add_points
 
 
 _ORDER = {p.key: i for i, p in enumerate(PARAMS)}
@@ -60,25 +61,23 @@ def vcg_timeseries_figure(table: pd.DataFrame, keys, theme: Theme, window=None, 
     for ann, k in zip(fig.layout.annotations, keys):               # Panel-Titel links ueber dem Plot, in der Farbe der Linie
         ann.update(x=0, xanchor="left", font=dict(size=12, color=theme.series_color(slots[k])))
     for r, k in enumerate(keys, start=1):
-        p = PARAM_BY_KEY[k]
+        p, at = PARAM_BY_KEY[k], dict(row=r, col=1)
         y = table[k].to_numpy(float)
         col, dash = theme.series_color(slots[k]), theme.series_dash(slots[k])
         label = tr(f"vcg.{k}") + (f" [{p.unit}]" if p.unit != "–" else "")
         good = np.isfinite(y) & ~ex
         hover = f"{tr(f'vcg.{k}')}<br>t=%{{x:.1f}} s | %{{y:.4g}}<extra></extra>"
         if connect and good.sum() >= 2:
-            fig.add_trace(go.Scatter(x=t[good], y=y[good], mode="lines", showlegend=False, hoverinfo="skip",
-                                     line=dict(color=col, width=1.4 if (points or smooth > 1) else 2, dash=dash)), row=r, col=1)
+            add_line(fig, t[good], y[good], at, mode="lines", showlegend=False, hoverinfo="skip",
+                     line=dict(color=col, width=1.4 if (points or smooth > 1) else 2, dash=dash))
         if points or not connect:
-            fig.add_trace(go.Scatter(x=t[~ex], y=y[~ex], mode="markers", name=label, showlegend=False,
-                                     marker=dict(size=4, color=col, opacity=0.8 if connect else 1.0), hovertemplate=hover), row=r, col=1)
+            add_points(fig, t[~ex], y[~ex], at, name=label, showlegend=False,
+                       marker=dict(size=4, color=col, opacity=0.8 if connect else 1.0), hovertemplate=hover)
         if ex.any():
-            fig.add_trace(go.Scatter(x=t[ex], y=y[ex], mode="markers", showlegend=False,
-                                     marker=dict(size=7, color=theme.artifact, symbol="x")), row=r, col=1)
+            add_points(fig, t[ex], y[ex], at, showlegend=False, marker=dict(size=7, color=theme.artifact, symbol="x"))
         if smooth > 1:
             ys = pd.Series(np.where(ex, np.nan, y)).rolling(int(smooth), center=True, min_periods=max(2, int(smooth) // 2)).median()
-            fig.add_trace(go.Scatter(x=t, y=ys.to_numpy(), mode="lines", showlegend=False, hoverinfo="skip",
-                                     line=dict(color=theme.text, width=2.5)), row=r, col=1)
+            add_line(fig, t, ys.to_numpy(), at, mode="lines", showlegend=False, hoverinfo="skip", line=dict(color=theme.text, width=2.5))
         fig.update_yaxes(title_text="", row=r, col=1)
         fin = y[np.isfinite(y) & ~ex]
         if len(fin) >= 20:                       # robuste Skala: einzelne Ausreisser stauchen sonst das ganze Panel

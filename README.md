@@ -327,7 +327,8 @@ die Oberflaeche wird dunkel, wenn das Farbschema „Dunkel“ (oder ein eigenes 
 src/ecg_breathing_app/
   core/       Logik ohne Qt: settings, loading, pipeline, artifacts (+ artifact_tune, labels), edr, hrv, protocol, comparison
   core/heartvector.py  Ableitung als Projektion, R-Vektor (θ, φ, Heartmovement, |R|, RR) je Schlag
-  plots/      Daten + Theme -> plotly.Figure: signal, edr (Vergleich, Dashboard), hrv, vcg3d, heartvector, export
+  plots/      Daten + Theme -> plotly.Figure: signal, edr (Vergleich, Dashboard), hrv, vcg3d, heartvector, export;
+              thin (Ausduennen), page (Plotseite der Oberflaeche)
               anim.py: JavaScript der Animationen (post_script)
   gui/        Qt: state (Zustand+Threads), settings_panel, window_bar, tabs, heartvector, main_window, plotview,
               formulas (Formel per Rechtsklick), copying (Werte kopieren), tune (Vorschlag „An Markierungen anpassen“)
@@ -517,8 +518,20 @@ Kennzahlen wie am Stueck; nur ZapLine und das Auffuellen fehlender Grundlinien a
   abgelehnt (`ThemeError`).
 - **GUI: Plotly-Seiten scrollen nicht** (`overflow:hidden`, Mausrad zoomt), damit Zoomen/Verschieben im Plot nicht von
   Scrollbalken gestoert wird.
-- **GUI: Plots fuellen die Flaeche.** `PlotView` schreibt die Figur als Datei (setHtml ist auf 2 MB
+- **GUI: Plots fuellen die Flaeche.** `PlotView` schreibt die Seite als Datei (setHtml ist auf 2 MB
   begrenzt) und laesst die Hoehe offen; bei kleinen Fenstern wird das Dashboard eng.
+- **GUI: eine Seite je Plot** (`plots/page.py`, `gui/plotview.py`). Die Seite wird einmal geladen, danach kommen Figuren per
+  `runJavaScript` (`ecgPlot.show`). `loading` endet mit der Rueckmeldung `drawn` der Seite, nicht mit `loadFinished`; bei schnellen
+  Folgen zaehlt nur die letzte Figur; ohne Antwort (20 s) oder nach einem Fehler wird einmal neu geladen. Neue Figuren beginnen
+  ohne Zoom und mit ihrer eigenen Kamera, wie beim frueheren Neuladen.
+- **`Plotly.react` nur bei gleichem Aufbau.** Bei anderen Achsen bleiben alte Hintergrundflaechen ueber den Kurven stehen, bei
+  geaenderten 3D-Beschriftungen stimmt die Schriftgroesse nicht (plotly.js 4.1, per Bildvergleich gefunden). Die Seite baut dann neu auf
+  (`shape` in `plots/page.py`) und gibt den alten WebGL-Kontext frei (eine Seite hat nur etwa 16).
+- **Ausduennen** (`plots/thin.py`). Neue Zeitplots mit `add_line`/`add_points`/`add_heat` statt `fig.add_trace` anlegen: die Figur
+  enthaelt nur Bildschirmaufloesung, beim Hineinzoomen holt `PlotView` die vollen Daten des Ausschnitts nach (Hinweis unten rechts,
+  solange Schlaege fehlen). `fig.data` ist deshalb keine Quelle fuer Zahlen; ein HTML-Export langer Aufnahmen enthaelt die Uebersicht
+  ohne Nachladen. Heatmaps brauchen ein gleichmaessiges Raster (sonst zeichnet Plotly Zelle fuer Zelle), und Ereignisse belegen
+  mindestens zwei Spalten, weil Browser beim Verkleinern Spalten weglassen.
 - **GUI: PNG-Export** versucht zuerst kaleido (scharf, braucht Chrome) und faellt sonst auf ein
   Bildschirmfoto des sichtbaren Plots zurueck.
 - **HRV mit einzelnem Ausreisser.** Ein einzelner langer RR (Seufzer) im Fenster blaeht SDNN/RMSSD/SD1/SD2
@@ -569,8 +582,8 @@ Kennzahlen wie am Stueck; nur ZapLine und das Auffuellen fehlender Grundlinien a
 - **Synthetische Testdaten mit Herzdrehung.** `tests/synth.py:write_easi_rot` erzeugt eine EASI-Datei, deren Herzschleife mit 0,1 Hz um
   ±8° kippt (ueber die inverse EASI-Matrix der Bibliothek); die einfachen Testdateien haben fast kollineare Kanaele (flache Schleife).
 - **Mausauswahl und WebGL.** `Scattergl`-Plots bleiben ohne WebGL (Remote-Desktop, VM, `--disable-gpu`) leer und
-  lassen sich nicht auswaehlen. `plots._common.scatter_for` nimmt deshalb bis 30 000 Punkte SVG (60 s x 250 Hz =
-  15 000) und nur darueber WebGL. Mausauswahl ist per echter Mausbewegung (QTest) getestet.
+  lassen sich nicht auswaehlen. 2D-Plots sind deshalb immer SVG; lange Bereiche duennt `plots/thin.py` aus.
+  Mausauswahl ist per echter Mausbewegung (QTest) getestet.
 
 ## Lizenz
 

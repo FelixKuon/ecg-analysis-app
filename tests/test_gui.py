@@ -1156,21 +1156,23 @@ def test_copy_vcg_median(app, win, easi_file):
 def test_plot_titles_only_in_export(app, win, easi_file):
     """Oberflaeche ohne lange Titelzeile (mehr Platz), Export-Figur mit Titel; Hinweise per meta.gui_title bleiben."""
     import plotly.graph_objects as go
-    from ecg_breathing_app.gui.plotview import gui_title
-    f = go.Figure(layout=dict(title="A | B<br>C", margin=dict(t=100)))
+    from ecg_breathing_app.plots.page import gui_title
+    f = go.Figure(layout=dict(title="A | B<br>C", margin=dict(t=100))).to_dict()["layout"]
     gui_title(f)
-    assert f.layout.title.text is None and f.layout.margin.t == 40
+    assert "text" not in f["title"] and f["margin"]["t"] == 40
     g = go.Figure(layout=dict(title="A<br><sup>Hinweis</sup>", margin=dict(t=92), meta=dict(gui_title="<sup>Hinweis</sup>")))
+    g = g.to_dict()["layout"]
     gui_title(g)
-    assert g.layout.title.text == "<sup>Hinweis</sup>" and g.layout.margin.t == 62
+    assert g["title"]["text"] == "<sup>Hinweis</sup>" and g["margin"]["t"] == 62
     _loaded(app, win, easi_file)
     win.tabs.setCurrentWidget(win.edr_tab)
     v = win.edr_tab.view
     assert pump(app, lambda: v.figure is not None)
     title = v.figure.layout.title.text
     assert title and title.startswith("EDR/RSA-Dashboard")                       # Export: mit Titel
-    page = (v._dir / f"fig_{v._n}.html").read_text(encoding="utf-8")
-    assert "EDR/RSA-Dashboard" not in page and "RSA-Dashboard" not in page        # Oberflaeche: ohne
+    assert pump(app, lambda: not v.loading)
+    shown = _js(app, v, "JSON.stringify(document.querySelector('.plotly-graph-div').layout)")
+    assert "RSA-Dashboard" not in shown and "RR-Tachogramm" in shown              # Oberflaeche: ohne
 
 
 
@@ -1378,3 +1380,117 @@ def test_window_state_restored_on_next_start(app, win):
     finally:
         w2.close(); w2.deleteLater()
         win._select_theme("standard")
+
+
+# ── PlotView: eine Seite, danach nur neue Figuren ─────────────────────────
+
+@pytest.fixture
+def view(app):
+    from ecg_breathing_app.gui.plotview import PlotView
+    v = PlotView("test")
+    v.resize(700, 450)
+    v.show_message("Moment")
+    v.show()
+    assert pump(app, lambda: not v.loading)
+    yield v
+    from PySide6.QtCore import QEvent
+    v.close(); v.deleteLater()
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+def _bar(name, n=3, **layout):
+    import plotly.graph_objects as go
+    return go.Figure(go.Scatter(x=list(range(n)), y=list(range(n)), name=name), layout=layout)
+
+
+_NAME = "document.querySelector('.plotly-graph-div').data[0].name"
+
+
+def test_plotview_updates_in_the_same_page(app, view):
+    loads = []
+    view.loadFinished.connect(loads.append)
+    view.show_figure(_bar("a"))
+    assert view.loading and pump(app, lambda: not view.loading) and _js(app, view, _NAME) == "a"
+    _js(app, view, "window.__mark = 1")
+    view.show_message("Fehler <b>x</b>")
+    assert pump(app, lambda: not view.loading) and view.figure is None
+    assert _js(app, view, "[document.getElementById('ecgover').textContent, getComputedStyle(document.getElementById('ecgover')).display].join()") == "Fehler <b>x</b>,flex"
+    view.show_figure(_bar("b", xaxis2=dict(domain=[0, 1])))                # anderer Aufbau: neu gezeichnet, dieselbe Seite
+    assert pump(app, lambda: not view.loading) and _js(app, view, _NAME) == "b"
+    assert _js(app, view, "getComputedStyle(document.getElementById('ecgover')).display") == "none"
+    assert _js(app, view, "window.__mark") == 1 and not loads
+
+
+def test_plotview_only_last_figure_counts_even_while_page_loads(app):
+    from ecg_breathing_app.gui.plotview import PlotView
+    v = PlotView("test"); shown = []
+    v.figure_shown.connect(lambda: shown.append(1))
+    try:
+        for i in range(6):                                                  # Seite laedt noch
+            v.show_figure(_bar(f"f{i}"))
+        assert v.loading and pump(app, lambda: not v.loading) and _js(app, v, _NAME) == "f5" and len(shown) == 6
+        for i in range(6, 12):                                              # Seite steht
+            v.show_figure(_bar(f"f{i}"))
+        assert v.loading and pump(app, lambda: not v.loading) and _js(app, v, _NAME) == "f11"
+        assert len(list(v._dir.glob("*.html"))) == 1                        # alte Seiten aufgeraeumt
+    finally:
+        v.close(); v.deleteLater()
+
+
+def test_plotview_reloads_after_failure_and_after_browser_reload(app, view):
+    view.show_figure(_bar("a")); assert pump(app, lambda: not view.loading)
+    _js(app, view, "ecgPlot.show = function () { throw new Error('kaputt'); }; 1")
+    view._watchdog.setInterval(300)
+    view.show_figure(_bar("b"))
+    assert pump(app, lambda: not view.loading and view._ready, 20) and _js(app, view, _NAME) == "b"      # keine Antwort -> neue Seite
+    view._watchdog.setInterval(20_000)
+    view.show_figure(_bar("c")); assert pump(app, lambda: not view.loading)
+    view._ready = False
+    view.reload()                                                           # Browser-Menue: Datei enthaelt noch "b"
+    assert pump(app, lambda: view._ready, 20)
+    assert pump(app, lambda: _js(app, view, f"{_NAME}") == "c", 20)
+
+
+def test_plotview_zoom_loads_all_beats_and_double_click_restores(app, view):
+    import plotly.graph_objects as go
+    from ecg_breathing_app.plots import thin
+    t = np.arange(50_000) * 0.8
+    fig = go.Figure(); thin.add_points(fig, t, 800 + np.sin(t) * 50, meta="beat_click")
+    view.show_figure(fig); assert pump(app, lambda: not view.loading)
+    count = "document.querySelector('.plotly-graph-div')._fullData[0].x.filter(x => x >= 10000 && x <= 10400).length"
+    note = "document.getElementById('ecgnote').textContent"
+    assert _js(app, view, count) < 100 and _js(app, view, note) == tr_("gui.plot.thinned")
+    view.run_js("Plotly.relayout(document.querySelector('.plotly-graph-div'), {'xaxis.range': [10000, 10400]})")
+    assert pump(app, lambda: _js(app, view, count) == 501, 10) and _js(app, view, note) == ""
+    assert _js(app, view, "document.querySelector('.plotly-graph-div').layout.xaxis.range[1]") == 10400          # Zoom bleibt
+    view.run_js("Plotly.relayout(document.querySelector('.plotly-graph-div'), {'xaxis.autorange': true})")
+    assert pump(app, lambda: _js(app, view, count) < 100, 10) and _js(app, view, note)
+    assert len(fig.data[0].x) < 5000                                        # Exportfigur unveraendert
+
+
+def test_plotview_new_figure_resets_zoom(app, view):
+    view.show_figure(_bar("a")); assert pump(app, lambda: not view.loading)
+    view.run_js("Plotly.relayout(document.querySelector('.plotly-graph-div'), {'xaxis.range': [0.5, 0.6]})")
+    view.show_figure(_bar("b", 11)); assert pump(app, lambda: not view.loading)
+    assert _js(app, view, "document.querySelector('.plotly-graph-div')._fullLayout.xaxis.range[1]") >= 10
+
+
+def test_long_recording_in_all_pages(app, win, easi_rot_file, monkeypatch):
+    """Lange Aufnahme (blockweise, ohne ``df_analysis``): alle Bereiche zeigen etwas, auch die Uebersicht ueber alles."""
+    from ecg_breathing_app.core import long_recording
+    from ecg_breathing_app.plots import signal
+    if not long_recording.available():
+        pytest.skip("braucht vcgsuite ab 0.5.0")
+    monkeypatch.setattr(long_recording, "LONG_S", 30.0)
+    win.open_path(str(easi_rot_file[0]))
+    st = win.state
+    assert pump(app, lambda: st.vcg_table is not None and st.derived is not None)
+    assert st.result.long is not None and st.result.df_analysis is None
+    for key, page in win.pages.items():
+        win.tabs.setCurrentWidget(page)
+        pump(app, lambda: not getattr(page, "dirty", False) and not getattr(page, "busy", False), timeout=20)
+    assert win.signal_tab.view.figure is not None and win.signal_tab.view3d.figure is not None
+    monkeypatch.setattr(signal, "MAX_SIGNAL_S", 10.0)
+    fig = signal.rpeak_figure(st.result, st.theme, 0, 50)
+    rr = [t for t in fig.data if t.yaxis == "y2" and t.meta == "beat_click"]
+    assert "ausgeblendet" in fig.layout.annotations[0].text and len(rr[0].x) > 30
